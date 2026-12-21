@@ -3,11 +3,14 @@ package com.pocketpalai.speech
 import android.media.AudioManager
 import android.os.Handler
 import android.speech.tts.TextToSpeech
+import com.facebook.react.bridge.Promise
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
@@ -116,6 +119,25 @@ class SpeechEndTest : SpeechModuleTest() {
     assertEquals(emptyList<String>(), events())
   }
 
+  /** The engine answers after the limit has dropped "a", but before JavaScript gets the rejection. */
+  @Test
+  fun aSpeakThatReturnsBeforeItsRejectionDoesNotResolve() {
+    val latch = CountDownLatch(1)
+    TextToSpeech.hangs["speak a"] = latch
+    val settlements = CopyOnWriteArrayList<String>()
+    val promise = Proxy.newProxyInstance(
+      Promise::class.java.classLoader, arrayOf(Promise::class.java)
+    ) { _, method, _ ->
+      if (method.name == "reject") recover(latch)
+      settlements += method.name
+      null
+    } as Promise
+    module.speakWithOptions("a", ducking, promise)
+    waitUntil { "1 speak a" in TextToSpeech.calls }
+    Handler.advance(27_000)
+    assertEquals(listOf("reject"), settlements)
+  }
+
   @Test
   fun aSpeakThatResolvesAtTheTimeLimitDoesSoBeforeItsEnd() {
     lateinit var limit: Thread
@@ -196,6 +218,37 @@ class SpeechEndTest : SpeechModuleTest() {
     waitUntil { TextToSpeech.instances.size == 2 }
     playOut()
     assertEquals(stopped(speaks), ends())
+    assertNull(AudioManager.holder)
+  }
+
+  private fun aDropWhilePausedLeavesNoHold(drop: () -> Unit) {
+    playThree()
+    call { pause(it) }
+    playOut()
+    drop()
+    speak("d")
+    playOut()
+    assertEquals("d", TextToSpeech.heard.last())
+  }
+
+  @Test
+  fun theTimeLimitLeavesNoHold() = aDropWhilePausedLeavesNoHold {
+    val latch = hangInVoiceList()
+    Handler.advance(27_000)
+    recover(latch)
+    call { getEngines(it) }
+    waitUntil { TextToSpeech.instances.size == 2 }
+  }
+
+  @Test
+  fun setEngineLeavesNoHold() = aDropWhilePausedLeavesNoHold {
+    call { setEngine("other", it) }
+    waitUntil { TextToSpeech.instances.size == 2 }
+  }
+
+  @Test
+  fun aPermanentFocusLossLeavesNoHold() = aDropWhilePausedLeavesNoHold {
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS)
   }
 
   @Test
