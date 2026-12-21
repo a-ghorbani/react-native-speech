@@ -92,7 +92,8 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     configure = ::configureEngine,
     stopSpeech = ::stopOsSpeech,
     onTimeout = ::releaseOsFocus,
-    shutdown = ::shutdownEngine
+    stop = { it.stop() == TextToSpeech.SUCCESS },
+    shutdown = { it.shutdown() }
   )
 
   private var globalOptions: MutableMap<String, Any> = defaultOptions.toMutableMap()
@@ -337,16 +338,6 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
       pausedByApp = false
       heldWhileIdle = false
     }
-  }
-
-  /**
-   * After an engine crash the framework reconnects the same instance, and main then needs the lock
-   * shutdown() holds across its engine calls. Until that is over stop() fails without an engine call.
-   */
-  private fun shutdownEngine(engine: TextToSpeech): Boolean {
-    if (engine.stop() != TextToSpeech.SUCCESS) return false
-    engine.shutdown()
-    return true
   }
 
   private fun configureEngine(engine: TextToSpeech) {

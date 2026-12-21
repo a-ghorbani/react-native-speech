@@ -69,7 +69,7 @@ class SystemTtsTest {
   @Volatile private var hang: Hang? = null
   @Volatile private var hanging = false
   @Volatile private var failInCreate = false
-  @Volatile private var canShutDown = true
+  @Volatile private var refusesStop = false
 
   private val tts = SystemTts<Engine>(
     worker = worker,
@@ -84,10 +84,11 @@ class SystemTtsTest {
     configure = { it.call("configure") },
     stopSpeech = { record("stopSpeech") },
     onTimeout = { log += "timeout" },
-    shutdown = {
-      it.call("shutdown")
-      canShutDown
+    stop = {
+      if (refusesStop) it.call("refused stop")
+      !refusesStop
     },
+    shutdown = { it.call("shutdown") },
   )
 
   @After
@@ -366,9 +367,21 @@ class SystemTtsTest {
   }
 
   @Test
-  fun anEngineThatCannotBeShutDownYetIsTriedAgainAFewTimes() {
+  fun anEngineThatRefusesStopIsNotShutDownUntilItAccepts() {
     ready()
-    canShutDown = false
+    refusesStop = true
+    tts.close {}
+    advance(2_999)
+    assertEquals(listOf("refused stop 1", "refused stop 1"), log)
+    refusesStop = false
+    advance(1)
+    assertEquals(listOf("refused stop 1", "refused stop 1", "shutdown 1"), log)
+  }
+
+  @Test
+  fun anEngineThatKeepsRefusingStopIsLeftAfterFiveRetries() {
+    ready()
+    refusesStop = true
     tts.close {}
     settle()
     for ((retry, delayMs) in listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L).withIndex()) {
@@ -378,6 +391,6 @@ class SystemTtsTest {
       assertEquals(retry + 2, log.size)
     }
     advance(120_000)
-    assertEquals(6, log.size)
+    assertEquals(List(6) { "refused stop 1" }, log)
   }
 }

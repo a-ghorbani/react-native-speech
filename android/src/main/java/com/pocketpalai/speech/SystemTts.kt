@@ -16,8 +16,9 @@ internal class SystemTts<T : Any>(
   private val configure: (T) -> Unit,
   private val stopSpeech: () -> Unit,
   private val onTimeout: () -> Unit,
-  /** Returns false when the engine cannot be shut down yet: the framework is reconnecting it. */
-  private val shutdown: (T) -> Boolean,
+  /** Returns false when the engine refuses the call. */
+  private val stop: (T) -> Boolean,
+  private val shutdown: (T) -> Unit,
 ) {
   class Call(val speaks: Boolean, val run: () -> Unit, val fail: (String) -> Unit)
 
@@ -75,7 +76,6 @@ internal class SystemTts<T : Any>(
   fun close(last: () -> Unit) {
     synchronized(lock) {
       state = State.CLOSED
-      attempt++
       unfinished.clear()
       worker.execute { runCatching(last) }
       retire {}
@@ -137,7 +137,6 @@ internal class SystemTts<T : Any>(
         !isCurrent(id) -> emptyList()
         configured -> {
           state = State.READY
-          retries = 0
           engine = created
           unfinished.forEach(::execute)
           return
@@ -155,7 +154,6 @@ internal class SystemTts<T : Any>(
 
   private fun giveUp(): List<Call> {
     state = State.STOPPED
-    attempt++
     retries = 0
     retire(stopSpeech)
     return unfinished.toList().also { unfinished.clear() }
@@ -170,9 +168,14 @@ internal class SystemTts<T : Any>(
     }
   }
 
-  /** On [worker]. An engine that never becomes ready to shut down is left to the framework. */
+  /**
+   * On [worker]. After an engine crash the framework reconnects the same instance, and main then needs
+   * the lock [shutdown] holds across its engine calls. Until that is over [stop] fails without an
+   * engine call. An engine that keeps refusing is left to the framework.
+   */
   private fun dispose(old: T, tries: Int = 0) {
-    if (runCatching { shutdown(old) }.getOrDefault(true) || tries == MAX_SHUTDOWN_RETRIES) return
+    val done = runCatching { stop(old).also { if (it) shutdown(old) } }.getOrDefault(true)
+    if (done || tries == MAX_SHUTDOWN_RETRIES) return
     schedule(1000L shl tries, Runnable { worker.execute { dispose(old, tries + 1) } })
   }
 
