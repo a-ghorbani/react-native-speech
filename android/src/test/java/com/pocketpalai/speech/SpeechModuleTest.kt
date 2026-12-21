@@ -10,6 +10,7 @@ import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReadableMap
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.rules.Timeout
@@ -52,25 +53,30 @@ abstract class SpeechModuleTest {
   protected lateinit var module: RNSpeechModule
   protected val engine: TextToSpeech get() = TextToSpeech.instances.last()
   protected val ducking: JavaOnlyMap = JavaOnlyMap.of("ducking", true)
+  protected val spoken = mutableListOf<Result>()
 
   @Before
   fun setUp() {
     TextToSpeech.reset()
     Handler.reset()
-    AudioManager.holder = null
-    NativeSpeechSpec.events.clear()
+    AudioManager.reset()
+    NativeSpeechSpec.reset()
+    spoken.clear()
     module = RNSpeechModule(Context())
   }
 
   @After
   fun tearDown() {
     TextToSpeech.hangs.values.forEach { it.countDown() }
+    val sent = NativeSpeechSpec.utteranceEvents.map { it.substringAfter(" ") }.toSet()
+    val resolved = spoken.map { it.value?.substringAfter("resolve ") }.toSet()
+    assertEquals("event ids that no speak() resolved with", emptySet<String>(), sent - resolved)
   }
 
-  /** As on Android 8 and later. */
-  protected fun supportPausing() {
+  /** As on Android 8 and later, or before. */
+  protected fun supportPausing(supported: Boolean = true) {
     RNSpeechModule::class.java.getDeclaredField("isSupportedPausing")
-      .apply { isAccessible = true }.set(module, true)
+      .apply { isAccessible = true }.set(module, supported)
   }
 
   protected fun waitUntil(condition: () -> Boolean) {
@@ -86,10 +92,12 @@ abstract class SpeechModuleTest {
     if (TextToSpeech.instances.isEmpty()) waitUntil { TextToSpeech.instances.isNotEmpty() }
     if (engine.listener == null) engine.report(TextToSpeech.SUCCESS)
     result.await()
+    // A call may have left an event for later, behind the first one.
+    call { getEngines(it) }.await()
   }
 
   protected fun speak(text: String, options: ReadableMap = ducking) =
-    call { speakWithOptions(text, options, it) }
+    call { speakWithOptions(text, options, it) }.also { spoken += it }
 
   /** [text] is playing when this returns. */
   protected fun play(text: String) {
@@ -121,7 +129,7 @@ abstract class SpeechModuleTest {
   }
 
   protected fun hangInSpeak(text: String, options: ReadableMap = ducking) =
-    hangIn("speak $text") { speakWithOptions(text, options, it) }
+    hangIn("speak $text") { speakWithOptions(text, options, it) }.also { spoken += it.first }
 
   protected fun changeFocus(change: Int) = AudioManager.holder!!.onAudioFocusChange(change)
 }

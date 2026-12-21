@@ -9,40 +9,55 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /** Stands in for the generated spec: records the events instead of sending them to native code. */
 public abstract class NativeSpeechSpec extends ReactContextBaseJavaModule {
   public static final List<String> events = new CopyOnWriteArrayList<>();
+  /** The events of utterances, as "name id". */
+  public static final List<String> utteranceEvents = new CopyOnWriteArrayList<>();
+  /** From the last interruption that ended. */
+  public static volatile boolean shouldResume;
+
+  public static void reset() {
+    events.clear();
+    utteranceEvents.clear();
+  }
 
   public NativeSpeechSpec(ReactApplicationContext reactContext) {
     super(reactContext);
   }
 
+  private static void record(String name, ReadableMap value) {
+    events.add(name);
+    utteranceEvents.add(name + " " + value.getInt("id"));
+  }
+
   protected final void emitOnStart(ReadableMap value) {
-    events.add("onStart");
+    record("onStart", value);
   }
 
   protected final void emitOnFinish(ReadableMap value) {
-    events.add("onFinish");
+    record("onFinish", value);
   }
 
   protected final void emitOnError(ReadableMap value) {
-    events.add("onError");
+    record("onError", value);
   }
 
   protected final void emitOnPause(ReadableMap value) {
-    events.add("onPause");
+    record("onPause", value);
   }
 
   protected final void emitOnResume(ReadableMap value) {
-    events.add("onResume");
+    record("onResume", value);
   }
 
   protected final void emitOnStopped(ReadableMap value) {
-    events.add("onStopped");
+    record("onStopped", value);
   }
 
   protected final void emitOnProgress(ReadableMap value) {
-    events.add("onProgress");
+    record("onProgress", value);
   }
 
   protected final void emitOnAudioInterruption(ReadableMap value) {
+    if (value.hasKey("shouldResume")) shouldResume = value.getBoolean("shouldResume");
     events.add("onAudioInterruption " + value.getString("type"));
   }
 }

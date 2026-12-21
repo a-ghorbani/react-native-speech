@@ -362,6 +362,122 @@ class SpeechOrderTest : SpeechModuleTest() {
   }
 
   @Test
+  fun eventsCarryTheIdThatSpeakResolvedWith() {
+    ready()
+    val results = listOf(speak("a"), call { speak("b", it) }.also { spoken += it })
+    playOut()
+    val (a, b) = results.map { it.await().substringAfter("resolve ") }
+    assertEquals(
+      listOf("onStart $a", "onFinish $a", "onStart $b", "onFinish $b"),
+      NativeSpeechSpec.utteranceEvents
+    )
+  }
+
+  @Test
+  fun aPermanentFocusLossStopsSpeech() {
+    ready()
+    play("a")
+    speak("b")
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS)
+    playOut()
+    assertEquals(listOf("a (cut)"), heard)
+    assertEquals(listOf("onStart", "onAudioInterruption began", "onStopped"), events)
+  }
+
+  @Test
+  fun aFocusLossStopsSpeechThatCannotBePaused() {
+    supportPausing(false)
+    ready()
+    play("a")
+    speak("b")
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    playOut()
+    assertEquals(listOf("a (cut)"), heard)
+    assertEquals(listOf("onStart", "onAudioInterruption began", "onStopped"), events)
+    assertEquals("resolve false", call { isSpeaking(it) }.await())
+  }
+
+  @Test
+  fun speechQueuedDuringAFocusLossWaitsForResume() {
+    ready()
+    play("a")
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    call { stop(it) }
+    speak("b")
+    playOut()
+    changeFocus(AudioManager.AUDIOFOCUS_GAIN)
+    playOut()
+    assertEquals(listOf("a (cut)"), heard)
+    assertEquals("resolve true", call { resume(it) }.await())
+    playOut()
+    assertEquals(listOf("a (cut)", "b"), heard)
+  }
+
+  @Test
+  fun resumeWithoutFocusKeepsSpeechPaused() {
+    ready()
+    play("a")
+    call { pause(it) }
+    playOut()
+    Handler.advance(5_000)
+    AudioManager.refuses = true
+    assertEquals("resolve false", call { resume(it) }.await())
+    playOut()
+    assertEquals(listOf("a (cut)"), heard)
+    AudioManager.refuses = false
+    assertEquals("resolve true", call { resume(it) }.await())
+    playOut()
+    assertEquals(listOf("a (cut)", "a"), heard)
+  }
+
+  @Test
+  fun theEndOfAFocusLossSuggestsToResumeUnlessTheAppPaused() {
+    ready()
+    play("a")
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    playOut()
+    changeFocus(AudioManager.AUDIOFOCUS_GAIN)
+    assertTrue(NativeSpeechSpec.shouldResume)
+    call { resume(it) }
+    playOut()
+
+    play("b")
+    call { pause(it) }.await()
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    changeFocus(AudioManager.AUDIOFOCUS_GAIN)
+    assertFalse(NativeSpeechSpec.shouldResume)
+  }
+
+  @Test
+  fun anUtterancePausedTwiceGoesOnWhereItWasEachTime() {
+    ready()
+    play("one two three")
+    repeat(2) {
+      engine.listener.onRangeStart(engine.lastUtteranceId, 4, 7, 0)
+      call { pause(it) }
+      playOut()
+      call { resume(it) }
+      ready()
+      engine.synthesize()
+      engine.play()
+      engine.deliver()
+    }
+    playOut()
+    assertEquals(listOf("one two three (cut)", "two three (cut)", "three"), heard)
+  }
+
+  @Test
+  fun globalOptionsApplyToLaterUtterancesUntilReset() {
+    module.initialize(JavaOnlyMap.of("rate", 1.5))
+    speak("a")
+    ready()
+    module.reset()
+    speak("b")
+    playOut()
+    assertEquals(mapOf("a" to 1.5f, "b" to 0.5f), TextToSpeech.rates.toMap())
+  }
+
+  @Test
   fun anUtteranceIsSpokenWithItsOwnOptions() {
     ready()
     speak("a", JavaOnlyMap.of("rate", 1.5))
