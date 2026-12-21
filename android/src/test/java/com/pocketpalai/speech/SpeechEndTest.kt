@@ -51,9 +51,7 @@ class SpeechEndTest : SpeechModuleTest() {
 
   /** Runs [block] while the module's worker waits for the lock that events are sent under. */
   private fun whileEventsWait(cause: () -> Unit, block: () -> Unit) {
-    val lock = RNSpeechModule::class.java.getDeclaredField("osFocusLock")
-      .apply { isAccessible = true }.get(module)!!
-    synchronized(lock) {
+    synchronized(field(module, "osFocusLock")) {
       cause()
       waitUntil {
         Thread.getAllStackTraces().any { (thread, stack) ->

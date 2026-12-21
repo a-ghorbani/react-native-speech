@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.rules.Timeout
 import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -74,10 +75,27 @@ abstract class SpeechModuleTest {
   @After
   fun tearDown() {
     TextToSpeech.hangs.values.forEach { it.countDown() }
+    awaitWorker()
+    module.invalidate()
+    awaitWorker()
     val sent = NativeSpeechSpec.utteranceEvents.map { it.substringAfter(" ") }.toSet()
     val resolved = spoken.map { it.value?.substringAfter("resolve ") }.toSet()
     assertEquals("event ids that no speak() resolved with", emptySet<String>(), sent - resolved)
   }
+
+  /** The fakes are static: what a module does after its test would show up in the next one. */
+  private fun awaitWorker() {
+    val worker = field(field(module, "systemTts"), "worker") as Executor
+    // A task may have left another one behind the first round.
+    repeat(2) {
+      val done = CountDownLatch(1)
+      worker.execute(done::countDown)
+      done.await()
+    }
+  }
+
+  protected fun field(owner: Any, name: String): Any =
+    owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)!!
 
   /** As on Android 8 and later, or before. */
   protected fun supportPausing(supported: Boolean = true) {
