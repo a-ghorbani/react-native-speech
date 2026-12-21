@@ -140,6 +140,12 @@ These methods are available only on the Android platform and allow you to manage
 
 The engine starts on first use: the first OS `speak()`, `speakWithOptions()` or stream, `getAvailableVoices()`, `getEngines()` or `setEngine()`. If it hangs, all waiting calls reject 27 s after the oldest one was made (`setEngine()` restarts the 27 s), and the next call starts it again.
 
+To make the first `speak()` start sooner, call `getEngines()` early: it loads the engine and its voice. It rejects if the engine hangs, so catch that:
+
+```ts
+Speech.getEngines().catch(() => {});
+```
+
 #### Get Available Engines
 
 Gets a list of all available text-to-speech engines installed on the device.
@@ -344,6 +350,8 @@ Speech.pause().then(isPaused => {
 
 On the neural engines (Kokoro, Supertonic, Kitten), a pause works at any point of a `speak()` or stream, including between two chunks (while the next one is being synthesized, or while a stream waits for more text). There it resolves `true`, `onPause` fires, and the next chunk waits until `Speech.resume()` (`onResume` fires) or is dropped by `Speech.stop()` or a new utterance (`onStopped` fires). A paused stream's `finalize()` resolves only after it is resumed and has played. Between two utterances there is nothing to pause, and `pause()` resolves `false`.
 
+On Android's OS engine, `pause()` resolves before the engine has stopped. Call `Speech.resume()` only after `onPause`, or after `onFinish` if the utterance ended just then: an earlier `resume()` can drop the paused utterance (`onStopped` fires).
+
 #### **Resume Speech**
 
 > **Note:** On Android, API 26+ (Android 8+) required.
@@ -372,7 +380,7 @@ Subscribe to event callbacks for speech synthesis lifecycle monitoring.
 
 #### **onError**
 
-Triggers when an error occurs.
+Triggers when an error occurs. On Android's OS engine, also for an utterance that the engine refused or lost; the queued ones still play.
 
 ```ts
 const errorSubscription = Speech.onError(({id}) => {
