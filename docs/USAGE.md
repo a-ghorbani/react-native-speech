@@ -138,7 +138,7 @@ Speech.getAvailableVoices('en-US').then(voices => {
 
 These methods are available only on the Android platform and allow you to manage the underlying text-to-speech engine.
 
-The engine starts on first use: the first OS `speak()`, `speakWithOptions()` or stream, `getAvailableVoices()`, `getEngines()` or `setEngine()`. If it hangs, all waiting calls reject 27 s after the oldest one was made (`setEngine()` restarts the 27 s), and the next call starts it again.
+The engine starts on first use: the first OS `speak()`, `speakWithOptions()` or stream, `getAvailableVoices()`, `getEngines()` or `setEngine()`. If it hangs, all waiting calls reject 27 s after the oldest one was made (`setEngine()` restarts the 27 s), every utterance already queued ends with `onStopped`, and the next call starts it again.
 
 To make the first `speak()` start sooner, call `getEngines()` early: it loads the engine and its voice. It rejects if the engine hangs, so catch that:
 
@@ -449,7 +449,7 @@ resumeSubscription.remove();
 
 #### **onStopped**
 
-Triggers when speech is stopped.
+Triggers when speech is stopped. On Android's OS engine, `Speech.stop()` fires it once, for the utterance that plays. When the library drops speech itself, it fires for every queued utterance, in order: when the engine hangs for 27 s while a call waits, on `setEngine()`, and when audio focus is lost for good.
 
 ```ts
 const stoppedSubscription = Speech.onStopped(({id}) => {
@@ -815,7 +815,7 @@ const subscription = onAudioInterruption(event => {
 subscription.remove();
 ```
 
-**OS engine.** On iOS, OS speech pauses on an interruption (a call, an alarm) and both events fire, whatever `ducking` says. On Android, OS speech gets them only with `ducking: true` (in `Speech.initialize({engine: 'os-native', ducking: true})` or a speak's options): Android tells only an app that holds audio focus, and holding focus ducks other apps, so `ducking: false` takes no focus and gets no events. With `ducking: true`, OS speech holds focus for its whole queue or stream and releases it 5 s after it goes idle. A call or alarm pauses it (`began`, then `onPause`); when it ends, `ended` arrives with `shouldResume: true`, and speech stays paused until you call `Speech.resume()` (it continues from the paused sentence) or `Speech.stop()`. If another app takes focus for good (it starts playing music), OS speech stops (`began`, then `onStopped`). Before Android 8 (API 26), which cannot pause OS speech, a call or alarm stops it instead.
+**OS engine.** On iOS, OS speech pauses on an interruption (a call, an alarm) and both events fire, whatever `ducking` says. On Android, OS speech gets them only with `ducking: true` (in `Speech.initialize({engine: 'os-native', ducking: true})` or a speak's options): Android tells only an app that holds audio focus, and holding focus ducks other apps, so `ducking: false` takes no focus and gets no events. With `ducking: true`, OS speech holds focus for its whole queue or stream and releases it 5 s after it goes idle. A call or alarm pauses it (`began`, then `onPause`); when it ends, `ended` arrives with `shouldResume: true`, and speech stays paused until you call `Speech.resume()` (it continues from the paused sentence) or `Speech.stop()`. If another app takes focus for good (it starts playing music), OS speech stops (`began`, then `onStopped` for every queued utterance). Before Android 8 (API 26), which cannot pause OS speech, a call or alarm stops it instead.
 
 ### Headphones or Bluetooth removed (iOS, neural engines)
 
