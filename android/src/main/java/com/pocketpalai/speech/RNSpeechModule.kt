@@ -336,7 +336,8 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
       override fun onStart(utteranceId: String) {
         systemTts.post {
           speechQueue.find { it.utteranceId == utteranceId }?.let { item ->
-            osIdleFocusRelease.cancel()
+            // A hold has armed it, and nothing would arm it again.
+            if (!isPaused) osIdleFocusRelease.cancel()
             // Playback is in order: what the engine had before this one ended without a report.
             speechQueue.takeWhile { it !== item }
               .filter { it.status == SpeechStatus.SPEAKING }
@@ -498,9 +499,12 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** The engine will not report on [item]. Posted, so that speak() resolves before its event. */
+  /**
+   * The engine refused [item] or lost it. Removed, because after a refusal the engine may report the
+   * same error too. Posted, so that speak() resolves before the event.
+   */
   private fun failItem(item: SpeechQueueItem) {
-    item.status = SpeechStatus.ERROR
+    speechQueue.remove(item)
     systemTts.post { emitOsEvent { emitOnError(getEventData(item.utteranceId)) } }
   }
 

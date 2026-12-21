@@ -4,6 +4,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeech.Outcome
+import com.facebook.react.bridge.JavaOnlyMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -109,7 +110,7 @@ class SpeechOrderTest : SpeechModuleTest() {
     TextToSpeech.outcomes["a"] = Outcome.REFUSED
     ready()
     val refused = speak("a")
-    ready()
+    playOut()
     assertTrue(refused.await().startsWith("resolve"))
     assertEquals(emptyList<String>(), refused.eventsBefore)
     assertEquals(listOf("onError"), events)
@@ -280,6 +281,80 @@ class SpeechOrderTest : SpeechModuleTest() {
     engine.listener.onDone(playing)
     ready()
     assertEquals(listOf("onStart", "onFinish", "onPause"), events)
+  }
+
+  @Test
+  fun aPausedUtteranceReleasesFocusAfterTheGrace() {
+    ready()
+    play("a")
+    call { pause(it) }
+    playOut()
+    Handler.advance(4_999)
+    assertNotNull(AudioManager.holder)
+    Handler.advance(1)
+    assertNull(AudioManager.holder)
+  }
+
+  /** "a" plays, but the module has not handled its onStart yet. */
+  private fun startUnnoticed() {
+    ready()
+    speak("a")
+    ready()
+    engine.synthesize()
+    engine.play()
+  }
+
+  @Test
+  fun aStartReportedAfterPauseDoesNotKeepFocus() {
+    startUnnoticed()
+    call { pause(it) }.await()
+    playOut()
+    assertEquals(listOf("onStart", "onPause"), events)
+    Handler.advance(5_000)
+    assertNull(AudioManager.holder)
+  }
+
+  @Test
+  fun aStartReportedAfterAFocusLossDoesNotKeepFocusOnceItIsBack() {
+    startUnnoticed()
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    playOut()
+    Handler.advance(5_000)
+    changeFocus(AudioManager.AUDIOFOCUS_GAIN)
+    assertNull(AudioManager.holder)
+  }
+
+  @Test
+  fun theOnlyUtteranceGoesOnAfterAFocusLoss() {
+    ready()
+    play("a")
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    playOut()
+    changeFocus(AudioManager.AUDIOFOCUS_GAIN)
+    ready()
+    assertEquals("resolve true", call { resume(it) }.await())
+    playOut()
+    assertEquals(listOf("a (cut)", "a"), heard)
+  }
+
+  @Test
+  fun stopWhilePausedReportsThePausedUtterance() {
+    ready()
+    play("a")
+    call { pause(it) }
+    playOut()
+    call { stop(it) }
+    playOut()
+    assertEquals(listOf("onStart", "onPause", "onStopped"), events)
+  }
+
+  @Test
+  fun anUtteranceIsSpokenWithItsOwnOptions() {
+    ready()
+    speak("a", JavaOnlyMap.of("rate", 1.5))
+    speak("b", JavaOnlyMap())
+    playOut()
+    assertEquals(mapOf("a" to 1.5f, "b" to 0.5f), TextToSpeech.rates.toMap())
   }
 
   @Test

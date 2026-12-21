@@ -23,6 +23,7 @@ import java.util.concurrent.CountDownLatch;
 public class TextToSpeech {
   public static final int SUCCESS = 0;
   public static final int ERROR = -1;
+  public static final int QUEUE_FLUSH = 0;
 
   public interface OnInitListener {
     void onInit(int status);
@@ -74,6 +75,8 @@ public class TextToSpeech {
   public static final Map<String, CountDownLatch> hangs = new ConcurrentHashMap<>();
   /** By text. */
   public static final Map<String, Outcome> outcomes = new ConcurrentHashMap<>();
+  /** The speech rate each text was given with. */
+  public static final Map<String, Float> rates = new ConcurrentHashMap<>();
   /** What was played, in order: the text, or "text (cut)". */
   public static final List<String> heard = new CopyOnWriteArrayList<>();
   public static volatile boolean loadsVoices;
@@ -83,6 +86,7 @@ public class TextToSpeech {
     calls.clear();
     hangs.clear();
     outcomes.clear();
+    rates.clear();
     heard.clear();
     loadsVoices = false;
   }
@@ -98,6 +102,7 @@ public class TextToSpeech {
   private final int number = instances.size() + 1;
   private final OnInitListener onInit;
   private volatile boolean connected;
+  private volatile float rate;
   private final Object queueLock = new Object();
   private final Deque<Item> accepted = new ArrayDeque<>();
   private final Deque<Item> audio = new ArrayDeque<>();
@@ -140,8 +145,13 @@ public class TextToSpeech {
     lastUtteranceId = utteranceId;
     if (call("speak " + text) == ERROR) return ERROR;
     Item item = new Item(text.toString(), utteranceId);
-    if (item.outcome == Outcome.REFUSED) return ERROR;
+    rates.put(item.text, rate);
     synchronized (queueLock) {
+      if (queueMode == QUEUE_FLUSH) stopOurs();
+      if (item.outcome == Outcome.REFUSED) {
+        callbacks.add(() -> listener.onError(item.id));
+        return ERROR;
+      }
       accepted.add(item);
     }
     return SUCCESS;
@@ -150,11 +160,15 @@ public class TextToSpeech {
   public int stop() {
     if (call("stop") == ERROR) return ERROR;
     synchronized (queueLock) {
-      stopCurrent();
-      audio.forEach(item -> callbacks.add(() -> listener.onStop(item.id, false)));
-      audio.clear();
+      stopOurs();
     }
     return SUCCESS;
+  }
+
+  private void stopOurs() {
+    stopCurrent();
+    audio.forEach(item -> callbacks.add(() -> listener.onStop(item.id, false)));
+    audio.clear();
   }
 
   /** Another app cleared the engine's queue: what waits for playback is dropped without a report. */
@@ -280,6 +294,7 @@ public class TextToSpeech {
   }
 
   public int setSpeechRate(float rate) {
+    this.rate = rate;
     return SUCCESS;
   }
 
