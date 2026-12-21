@@ -124,6 +124,19 @@ class SpeechOrderTest : SpeechModuleTest() {
   }
 
   @Test
+  fun utterancesThatDoNotReachTheEngineAreErrors() {
+    ready()
+    engine.disconnect()
+    speak("a")
+    speak("b")
+    playOut()
+    assertEquals(listOf("onError", "onError"), events)
+    assertEquals("resolve false", call { isSpeaking(it) }.await())
+    Handler.advance(5_000)
+    assertNull(AudioManager.holder)
+  }
+
+  @Test
   fun aRefusedUtteranceDoesNotHoldUpTheNext() {
     TextToSpeech.outcomes["b"] = Outcome.REFUSED
     ready()

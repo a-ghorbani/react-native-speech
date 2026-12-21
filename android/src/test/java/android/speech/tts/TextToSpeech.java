@@ -193,6 +193,11 @@ public class TextToSpeech {
     if (playing != null) playing.stopped = true;
   }
 
+  /** Every later call fails, and nothing is reported. */
+  public void disconnect() {
+    connected = false;
+  }
+
   /** The engine's process died and was started again: what it had is gone, without a report. */
   public void crash() {
     synchronized (queueLock) {
