@@ -28,13 +28,6 @@ class SpeechOrderTest : SpeechModuleTest() {
 
   private fun hangInVoiceList() = hangIn("getVoices") { getAvailableVoices("", it) }.second
 
-  /** The engine does all it can, and the module handles every callback. */
-  private fun playOut() {
-    do {
-      ready()
-    } while (engine.deliver() || engine.synthesize() || engine.play())
-  }
-
   /** The engine already holds [b] when it starts to play [a]. */
   private fun playWithNextInEngine(a: String, b: String) {
     speak(a)
@@ -381,7 +374,7 @@ class SpeechOrderTest : SpeechModuleTest() {
     changeFocus(AudioManager.AUDIOFOCUS_LOSS)
     playOut()
     assertEquals(listOf("a (cut)"), heard)
-    assertEquals(listOf("onStart", "onAudioInterruption began", "onStopped"), events)
+    assertEquals(listOf("onStart", "onAudioInterruption began", "onStopped", "onStopped"), events)
   }
 
   @Test
@@ -393,7 +386,7 @@ class SpeechOrderTest : SpeechModuleTest() {
     changeFocus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
     playOut()
     assertEquals(listOf("a (cut)"), heard)
-    assertEquals(listOf("onStart", "onAudioInterruption began", "onStopped"), events)
+    assertEquals(listOf("onStart", "onAudioInterruption began", "onStopped", "onStopped"), events)
     assertEquals("resolve false", call { isSpeaking(it) }.await())
   }
 

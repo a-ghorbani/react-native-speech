@@ -13,6 +13,6 @@ enum class SpeechStatus {
   PENDING,
   SPEAKING,
   PAUSED,
-  COMPLETED,
+  /** The engine refused it. */
   ERROR
 }

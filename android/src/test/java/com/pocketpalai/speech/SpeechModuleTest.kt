@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.rules.Timeout
 import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The module against fakes of the framework classes it calls. The test thread is both JavaScript's
@@ -30,17 +31,22 @@ abstract class SpeechModuleTest {
     override fun getPackageManager() = PackageManager()
   }
 
-  protected class Result {
+  /** The first settlement counts, as in React Native. */
+  protected class Result(onSettle: () -> Unit = {}) {
     @Volatile var value: String? = null
     /** The events sent before it settled. */
     @Volatile var eventsBefore = emptyList<String>()
+    private val settling = AtomicBoolean()
     private val settled = CountDownLatch(1)
     val promise = Proxy.newProxyInstance(
       Promise::class.java.classLoader, arrayOf(Promise::class.java)
     ) { _, method, args ->
-      eventsBefore = NativeSpeechSpec.events.toList()
-      value = "${method.name} ${args.joinToString(": ")}"
-      settled.countDown()
+      if (settling.compareAndSet(false, true)) {
+        onSettle()
+        eventsBefore = NativeSpeechSpec.events.toList()
+        value = "${method.name} ${args.joinToString(": ")}"
+        settled.countDown()
+      }
       null
     } as Promise
 
@@ -107,6 +113,13 @@ abstract class SpeechModuleTest {
     engine.play()
     engine.deliver()
     ready()
+  }
+
+  /** The engine does all it can, and the module handles every callback. */
+  protected fun playOut() {
+    do {
+      ready()
+    } while (engine.deliver() || engine.synthesize() || engine.play())
   }
 
   /** The playing utterance ends. */

@@ -172,7 +172,7 @@ class RNSpeechModuleTest : SpeechModuleTest() {
     latch.countDown()
     ready()
     assertEquals(
-      listOf("onStart", "onProgress", "onStopped", "onError", "onFinish"),
+      listOf("onStart", "onProgress", "onStopped"),
       NativeSpeechSpec.events
     )
   }
