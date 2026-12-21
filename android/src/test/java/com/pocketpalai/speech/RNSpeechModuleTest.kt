@@ -105,6 +105,8 @@ class RNSpeechModuleTest {
     assertEquals("resolve false", call { resume(it) }.value)
     assertEquals("resolve false", call { isSpeaking(it) }.value)
 
+    module.initialize(ducking)
+    module.reset()
     val workerDone = CountDownLatch(1)
     module.initialize(object : ReadableMap by ducking {
       override fun hasKey(name: String): Boolean {
@@ -223,6 +225,38 @@ class RNSpeechModuleTest {
     changeFocus(AudioManager.AUDIOFOCUS_GAIN)
     assertEquals(
       listOf("onAudioInterruption began", "onAudioInterruption ended"),
+      NativeSpeechSpec.events
+    )
+  }
+
+  @Test
+  fun aPermanentFocusLossIsReportedWhileTheEngineHangs() {
+    ready()
+    hangInSpeak("a")
+    changeFocus(AudioManager.AUDIOFOCUS_LOSS)
+    assertEquals(listOf("onAudioInterruption began"), NativeSpeechSpec.events)
+  }
+
+  @Test
+  fun utteranceCallbacksReturnWhileTheEngineHangsAndAreSentInOrderAfterIt() {
+    ready()
+    speak("a")
+    ready()
+    val id = engine.lastUtteranceId
+    val (_, latch) = hangInSpeak("b")
+    with(engine.listener) {
+      onStart(id)
+      onRangeStart(id, 0, 1, 0)
+      onStop(id, true)
+      onError(id)
+      onDone(id)
+    }
+    assertEquals(emptyList<String>(), NativeSpeechSpec.events)
+
+    latch.countDown()
+    ready()
+    assertEquals(
+      listOf("onStart", "onProgress", "onStopped", "onError", "onFinish"),
       NativeSpeechSpec.events
     )
   }

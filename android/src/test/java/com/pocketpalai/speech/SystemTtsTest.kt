@@ -229,6 +229,28 @@ class SystemTtsTest {
   }
 
   @Test
+  fun aCallAfterAFailedStartGetsAllItsRetries() {
+    for (name in listOf("a", "b")) {
+      submit(name)
+      repeat(4) {
+        engines.last().report(false)
+        advance(4_000)
+      }
+      assertEquals(failed(name), log.last { it.startsWith(name) })
+    }
+    assertEquals(8, engines.size)
+  }
+
+  @Test
+  fun anErrorWithNoCallWaitingIsNotRetried() {
+    tts.restart()
+    settle()
+    engines[0].report(false)
+    advance(60_000)
+    assertEquals(1, engines.size)
+  }
+
+  @Test
   fun anEngineThatCannotBeCreatedIsAnError() {
     failInCreate = true
     submit("a")
