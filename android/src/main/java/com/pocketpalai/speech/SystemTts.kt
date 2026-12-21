@@ -19,6 +19,8 @@ internal class SystemTts<T : Any>(
   /** Returns false when the engine refuses the call. */
   private val stop: (T) -> Boolean,
   private val shutdown: (T) -> Unit,
+  /** Whether the framework reconnects an engine that died (before Android 12). */
+  private val frameworkReconnects: Boolean,
 ) {
   class Call(val speaks: Boolean, val run: () -> Unit, val fail: (String) -> Unit)
 
@@ -149,7 +151,12 @@ internal class SystemTts<T : Any>(
       }
     }
     failed.forEach { it.fail(START_FAILED) }
-    created?.let { dispose(it) }
+    when {
+      created == null -> Unit
+      ok || frameworkReconnects -> dispose(created)
+      // Nothing reconnects it, unless stop() does: that would start a dying engine again.
+      else -> runCatching { shutdown(created) }
+    }
   }
 
   private fun giveUp(): List<Call> {

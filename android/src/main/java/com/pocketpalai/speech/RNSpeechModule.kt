@@ -94,7 +94,8 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     stopSpeech = ::stopOsSpeech,
     onTimeout = ::releaseOsFocus,
     stop = { it.stop() == TextToSpeech.SUCCESS },
-    shutdown = { it.shutdown() }
+    shutdown = { it.shutdown() },
+    frameworkReconnects = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
   )
 
   private var globalOptions: MutableMap<String, Any> = defaultOptions.toMutableMap()

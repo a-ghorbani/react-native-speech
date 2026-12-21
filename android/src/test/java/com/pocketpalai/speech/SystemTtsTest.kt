@@ -71,7 +71,9 @@ class SystemTtsTest {
   @Volatile private var failInCreate = false
   @Volatile private var refusesStop = false
 
-  private val tts = SystemTts<Engine>(
+  private var tts = tts(frameworkReconnects = true)
+
+  private fun tts(frameworkReconnects: Boolean) = SystemTts<Engine>(
     worker = worker,
     schedule = { delayMs, task -> synchronized(scheduled) { scheduled += now + delayMs to task } },
     create = { onInit ->
@@ -89,6 +91,7 @@ class SystemTtsTest {
       !refusesStop
     },
     shutdown = { it.call("shutdown") },
+    frameworkReconnects = frameworkReconnects,
   )
 
   @After
@@ -414,5 +417,41 @@ class SystemTtsTest {
     }
     advance(120_000)
     assertEquals(List(6) { "refused stop 1" }, log)
+  }
+
+  /** Android 12 and later: stop() would start a dying engine again, and nothing else does. */
+  @Test
+  fun anEngineThatFailedToStartIsOnlyShutDownWhenTheFrameworkLeavesItDead() {
+    tts = tts(frameworkReconnects = false)
+    refusesStop = true
+    submit("a")
+    for (delayMs in listOf(1_000L, 2_000L, 4_000L, 60_000L)) {
+      engines.last().report(false)
+      advance(delayMs)
+    }
+    assertEquals(4, engines.size)
+    assertEquals((1..4).map { "shutdown $it" }, log.filter { "stop" in it || "shutdown" in it })
+  }
+
+  /** A late answer means the engine lives: it may be reconnecting, so stop() decides. */
+  @Test
+  fun aLateSuccessIsStillStoppedFirst() {
+    tts = tts(frameworkReconnects = false)
+    submit("a")
+    advance(27_000)
+    refusesStop = true
+    engines.last().report(true)
+    settle()
+    assertEquals(listOf("refused stop 1"), log.filter { "stop" in it || "shutdown" in it })
+  }
+
+  /** Before Android 12 the framework reconnects it, and only stop() tells when shutdown() is safe. */
+  @Test
+  fun anEngineThatFailedToStartIsStoppedFirstWhenTheFrameworkReconnectsIt() {
+    refusesStop = true
+    submit("a")
+    engines.last().report(false)
+    settle()
+    assertEquals(listOf("refused stop 1"), log.filter { "stop" in it || "shutdown" in it })
   }
 }
