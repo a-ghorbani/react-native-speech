@@ -64,6 +64,8 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
   private val queueLock = Any()
   // Main takes it for focus changes and the idle timer: never held across an engine call.
   private val osFocusLock = Any()
+  // Set by invalidate(). Guarded by osFocusLock.
+  private var osInvalidated = false
   private val mainHandler = Handler(Looper.getMainLooper())
   private val maxInputLength = TextToSpeech.getMaxSpeechInputLength()
   private val isSupportedPausing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -177,7 +179,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
   private val osFocusManager: AudioFocusManager by lazy {
     AudioFocusManager(reactApplicationContext, osFocusLock).apply {
       listener = { event ->
-        when (event) {
+        if (!osInvalidated) when (event) {
           is FocusEvent.LostTransient -> {
             systemTts.post(::pauseOsSpeech)
             emitOnAudioInterruption(Arguments.createMap().apply { putString("type", "began") })
@@ -256,6 +258,13 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  /** React Native frees its side of the module after invalidate(): an event emitted later may crash. */
+  private inline fun emitOsEvent(emit: () -> Unit) {
+    synchronized(osFocusLock) {
+      if (!osInvalidated) emit()
+    }
+  }
+
   /** Stops OS speech and drops its queue; releases its focus (after the regain, during a transient loss). */
   private fun stopOsSpeech() {
     // isSpeaking is false between two queued utterances; the queue still has one to speak.
@@ -267,7 +276,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
       synchronized(queueLock) {
         if (currentQueueIndex in speechQueue.indices) {
           val item = speechQueue[currentQueueIndex]
-          emitOnStopped(getEventData(item.utteranceId))
+          emitOsEvent { emitOnStopped(getEventData(item.utteranceId)) }
         }
         resetQueueState()
       }
@@ -350,10 +359,10 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
             osIdleFocusRelease.cancel()
             item.status = SpeechStatus.SPEAKING
             if (isResuming && item.position > 0) {
-              emitOnResume(getEventData(utteranceId))
+              emitOsEvent { emitOnResume(getEventData(utteranceId)) }
               isResuming = false
             } else {
-              emitOnStart(getEventData(utteranceId))
+              emitOsEvent { emitOnStart(getEventData(utteranceId)) }
             }
           }
         }
@@ -362,7 +371,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
         systemTts.post {
           speechQueue.find { it.utteranceId == utteranceId }?.let { item ->
             item.status = SpeechStatus.COMPLETED
-            emitOnFinish(getEventData(utteranceId))
+            emitOsEvent { emitOnFinish(getEventData(utteranceId)) }
             if (!isPaused) {
               currentQueueIndex++
               processNextQueueItem()
@@ -375,7 +384,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
         systemTts.post {
           speechQueue.find { it.utteranceId == utteranceId }?.let { item ->
             item.status = SpeechStatus.ERROR
-            emitOnError(getEventData(utteranceId))
+            emitOsEvent { emitOnError(getEventData(utteranceId)) }
             if (!isPaused) {
               currentQueueIndex++
               processNextQueueItem()
@@ -389,10 +398,10 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
           speechQueue.find { it.utteranceId == utteranceId }?.let { item ->
             if (isPaused) {
               item.status = SpeechStatus.PAUSED
-              emitOnPause(getEventData(utteranceId))
+              emitOsEvent { emitOnPause(getEventData(utteranceId)) }
             } else {
               item.status = SpeechStatus.COMPLETED
-              emitOnStopped(getEventData(utteranceId))
+              emitOsEvent { emitOnStopped(getEventData(utteranceId)) }
             }
           }
         }
@@ -406,7 +415,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
               putInt("length", end - start)
               putInt("location", item.position)
             }
-            emitOnProgress(data)
+            emitOsEvent { emitOnProgress(data) }
           }
         }
       }
@@ -1044,6 +1053,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
   }
 
   override fun invalidate() {
+    synchronized(osFocusLock) { osInvalidated = true }
     super.invalidate()
     systemTts.close {
       resetQueueState()
