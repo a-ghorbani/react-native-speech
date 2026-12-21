@@ -99,6 +99,24 @@ class RNSpeechModuleTest {
   private fun changeFocus(change: Int) = AudioManager.holder!!.onAudioFocusChange(change)
 
   @Test
+  fun callsWithNoSpeechToActOnSettleAtOnceAndStartNoEngine() {
+    assertEquals("resolve null", call { stop(it) }.value)
+    assertEquals("resolve false", call { pause(it) }.value)
+    assertEquals("resolve false", call { resume(it) }.value)
+    assertEquals("resolve false", call { isSpeaking(it) }.value)
+
+    val workerDone = CountDownLatch(1)
+    module.initialize(object : ReadableMap by ducking {
+      override fun hasKey(name: String): Boolean {
+        workerDone.countDown()
+        return ducking.hasKey(name)
+      }
+    })
+    workerDone.await()
+    assertEquals(0, TextToSpeech.instances.size)
+  }
+
+  @Test
   fun aStopThatOutlivesInvalidateSendsNoEvent() {
     ready()
     play("a")
