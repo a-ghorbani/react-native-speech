@@ -138,6 +138,8 @@ Speech.getAvailableVoices('en-US').then(voices => {
 
 These methods are available only on the Android platform and allow you to manage the underlying text-to-speech engine.
 
+The engine starts on first use: the first OS `speak()`, `speakWithOptions()` or stream, `getAvailableVoices()`, `getEngines()` or `setEngine()`. If it hangs, all waiting calls reject 27 s after the oldest one was made (`setEngine()` restarts the 27 s), and the next call starts it again.
+
 #### Get Available Engines
 
 Gets a list of all available text-to-speech engines installed on the device.
@@ -193,7 +195,7 @@ if (engines.length > 0) {
 
 Opens the system activity that allows the user to install or manage TTS voice data.
 
-It opens the installer of the engine set with `setEngine()`, or of the default engine, so a phone with several TTS engines (for example Samsung TTS and Google TTS) does not show an engine chooser. If that engine has no installer, Android picks the activity as before. On Samsung phones with Samsung TTS as the system default, apps speak with Google TTS (Samsung blocks other apps from its engine), so Google's installer opens. The promise rejects with `UNSUPPORTED_OPERATION` when no installer exists.
+It opens the installer of the engine set with `setEngine()`, or of the default engine, so a phone with several TTS engines (for example Samsung TTS and Google TTS) does not show an engine chooser. Before the [first use](#engine-management-android) of the engine, the default engine is not known yet, and Android may show the chooser. If that engine has no installer, Android picks the activity as before. On Samsung phones with Samsung TTS as the system default, apps speak with Google TTS (Samsung blocks other apps from its engine), so Google's installer opens. The promise rejects with `UNSUPPORTED_OPERATION` when no installer exists.
 
 **API Definition**
 
@@ -805,7 +807,7 @@ const subscription = onAudioInterruption(event => {
 subscription.remove();
 ```
 
-**OS engine.** On iOS, OS speech pauses on an interruption (a call, an alarm) and both events fire, whatever `ducking` says. On Android, OS speech gets them only with `ducking: true` (in `Speech.initialize({engine: 'os-native', ducking: true})` or a speak's options): Android tells only an app that holds audio focus, and holding focus ducks other apps, so `ducking: false` takes no focus and gets no events. With `ducking: true`, OS speech holds focus for its whole queue or stream and releases it 5 s after it goes idle. A call or alarm pauses it (`onPause`, then `began`); when it ends, `ended` arrives with `shouldResume: true`, and speech stays paused until you call `Speech.resume()` (it continues from the paused sentence) or `Speech.stop()`. If another app takes focus for good (it starts playing music), OS speech stops (`onStopped`, then `began`). Before Android 8 (API 26), which cannot pause OS speech, a call or alarm stops it instead.
+**OS engine.** On iOS, OS speech pauses on an interruption (a call, an alarm) and both events fire, whatever `ducking` says. On Android, OS speech gets them only with `ducking: true` (in `Speech.initialize({engine: 'os-native', ducking: true})` or a speak's options): Android tells only an app that holds audio focus, and holding focus ducks other apps, so `ducking: false` takes no focus and gets no events. With `ducking: true`, OS speech holds focus for its whole queue or stream and releases it 5 s after it goes idle. A call or alarm pauses it (`began`, then `onPause`); when it ends, `ended` arrives with `shouldResume: true`, and speech stays paused until you call `Speech.resume()` (it continues from the paused sentence) or `Speech.stop()`. If another app takes focus for good (it starts playing music), OS speech stops (`began`, then `onStopped`). Before Android 8 (API 26), which cannot pause OS speech, a call or alarm stops it instead.
 
 ### Headphones or Bluetooth removed (iOS, neural engines)
 
