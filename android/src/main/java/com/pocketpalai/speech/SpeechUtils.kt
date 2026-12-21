@@ -6,13 +6,13 @@ data class SpeechQueueItem(
   val utteranceId: String,
   var position: Int = 0,
   var offset: Int = 0,
-  var status: SpeechStatus = SpeechStatus.PENDING
+  @Volatile var status: SpeechStatus = SpeechStatus.PENDING
 )
 
 enum class SpeechStatus {
   PENDING,
   SPEAKING,
   PAUSED,
-  COMPLETED,
+  /** The engine refused it. */
   ERROR
 }
