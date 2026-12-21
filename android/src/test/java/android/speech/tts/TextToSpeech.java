@@ -2,7 +2,9 @@ package android.speech.tts;
 
 import android.content.Context;
 import android.os.Bundle;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -11,7 +13,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 
-/** Like the framework, holds {@link #startLock} while it calls onInit and in every engine call. */
+/**
+ * Like the framework, holds {@link #startLock} while it calls onInit and in every engine call.
+ *
+ * <p>The engine synthesizes its queue in order and plays the results in order, on two threads, and
+ * sends callbacks one way. Here each of the three moves only when a test calls {@link #synthesize},
+ * {@link #play} or {@link #deliver}, so a test chooses the interleaving.
+ */
 public class TextToSpeech {
   public static final int SUCCESS = 0;
   public static final int ERROR = -1;
@@ -30,16 +38,53 @@ public class TextToSpeech {
     }
   }
 
+  /** What becomes of an utterance: an error or an empty one is reported without waiting its turn. */
+  public enum Outcome {
+    PLAYS,
+    REFUSED,
+    FAILS_BEFORE_PLAYBACK,
+    FAILS_IN_PLAYBACK,
+    IS_EMPTY
+  }
+
+  private static final class Item {
+    final String text;
+    final String id;
+    final Outcome outcome;
+    boolean synthesized;
+    boolean stopped;
+
+    /** Without an id: the engine loading a voice. */
+    Item(String text, String id) {
+      this.text = text;
+      this.id = id;
+      this.outcome = outcomes.getOrDefault(text, Outcome.PLAYS);
+    }
+
+    boolean isPlayed() {
+      return id != null
+          && (outcome == Outcome.PLAYS || outcome == Outcome.FAILS_IN_PLAYBACK);
+    }
+  }
+
   public static final List<TextToSpeech> instances = new CopyOnWriteArrayList<>();
   /** Every engine call, as "instance number, name". */
   public static final List<String> calls = new CopyOnWriteArrayList<>();
   /** Engine calls that block until their latch opens, by name. */
   public static final Map<String, CountDownLatch> hangs = new ConcurrentHashMap<>();
+  /** By text. */
+  public static final Map<String, Outcome> outcomes = new ConcurrentHashMap<>();
+  /** What was played, in order: the text, or "text (cut)". */
+  public static final List<String> heard = new CopyOnWriteArrayList<>();
+  public static volatile boolean loadsVoices;
 
   public static void reset() {
     instances.clear();
     calls.clear();
     hangs.clear();
+    outcomes.clear();
+    heard.clear();
+    loadsVoices = false;
   }
 
   public static int getMaxSpeechInputLength() {
@@ -53,6 +98,14 @@ public class TextToSpeech {
   private final int number = instances.size() + 1;
   private final OnInitListener onInit;
   private volatile boolean connected;
+  private final Object queueLock = new Object();
+  private final Deque<Item> accepted = new ArrayDeque<>();
+  private final Deque<Item> audio = new ArrayDeque<>();
+  private final Deque<Runnable> callbacks = new ArrayDeque<>();
+  private Item synthesizing;
+  private Item playing;
+  /** What isSpeaking() sees: a stop() clears it although the synthesis thread is still busy. */
+  private Item current;
 
   public TextToSpeech(Context context, OnInitListener onInit, String engine) {
     this.onInit = onInit;
@@ -85,11 +138,123 @@ public class TextToSpeech {
 
   public int speak(CharSequence text, int queueMode, Bundle params, String utteranceId) {
     lastUtteranceId = utteranceId;
-    return call("speak " + text);
+    if (call("speak " + text) == ERROR) return ERROR;
+    Item item = new Item(text.toString(), utteranceId);
+    if (item.outcome == Outcome.REFUSED) return ERROR;
+    synchronized (queueLock) {
+      accepted.add(item);
+    }
+    return SUCCESS;
   }
 
   public int stop() {
-    return call("stop");
+    if (call("stop") == ERROR) return ERROR;
+    synchronized (queueLock) {
+      stopCurrent();
+      audio.forEach(item -> callbacks.add(() -> listener.onStop(item.id, false)));
+      audio.clear();
+    }
+    return SUCCESS;
+  }
+
+  /** Another app cleared the engine's queue: what waits for playback is dropped without a report. */
+  public void flushByAnotherApp() {
+    synchronized (queueLock) {
+      stopCurrent();
+      audio.clear();
+    }
+  }
+
+  private void stopCurrent() {
+    accepted.forEach(item -> item.stopped = true);
+    if (current != null && current.id != null) {
+      Item item = current;
+      item.stopped = true;
+      if (item != playing) {
+        audio.remove(item);
+        callbacks.add(() -> listener.onStop(item.id, false));
+      }
+    }
+    current = null;
+    if (playing != null) playing.stopped = true;
+  }
+
+  /** The engine's process died and was started again: what it had is gone, without a report. */
+  public void crash() {
+    synchronized (queueLock) {
+      accepted.clear();
+      audio.clear();
+      callbacks.clear();
+      synthesizing = playing = current = null;
+    }
+  }
+
+  /** Begins or ends the synthesis of one item; false when there is nothing to do. */
+  public boolean synthesize() {
+    synchronized (queueLock) {
+      if (synthesizing == null) {
+        Item item = accepted.poll();
+        if (item == null) return false;
+        if (!item.stopped) {
+          synthesizing = current = item;
+          if (item.isPlayed()) audio.add(item);
+        } else if (item.id != null) {
+          callbacks.add(() -> listener.onStop(item.id, false));
+        }
+        return true;
+      }
+      Item item = synthesizing;
+      synthesizing = null;
+      if (current == item) current = null;
+      item.synthesized = true;
+      if (item.id == null || item.stopped) return true;
+      if (item.outcome == Outcome.IS_EMPTY) {
+        callbacks.add(() -> listener.onDone(item.id));
+      } else if (item.outcome == Outcome.FAILS_BEFORE_PLAYBACK || audio.contains(item)
+          && item.outcome == Outcome.FAILS_IN_PLAYBACK) {
+        audio.remove(item);
+        callbacks.add(() -> listener.onError(item.id));
+      }
+      return true;
+    }
+  }
+
+  /** Begins or ends the playback of one item; false when there is nothing to do. */
+  public boolean play() {
+    synchronized (queueLock) {
+      if (playing == null) {
+        Item item = audio.poll();
+        if (item == null) return false;
+        playing = item;
+        callbacks.add(() -> listener.onStart(item.id));
+        return true;
+      }
+      Item item = playing;
+      if (!item.stopped && !item.synthesized) return false;
+      playing = null;
+      if (item.stopped) {
+        heard.add(item.text + " (cut)");
+        callbacks.add(() -> listener.onStop(item.id, true));
+      } else if (item.outcome == Outcome.FAILS_IN_PLAYBACK) {
+        heard.add(item.text + " (cut)");
+        callbacks.add(() -> listener.onError(item.id));
+      } else {
+        heard.add(item.text);
+        callbacks.add(() -> listener.onDone(item.id));
+      }
+      return true;
+    }
+  }
+
+  /** Delivers one callback; false when there is none. */
+  public boolean deliver() {
+    Runnable callback;
+    synchronized (queueLock) {
+      callback = callbacks.poll();
+    }
+    if (callback == null) return false;
+    callback.run();
+    return true;
   }
 
   public void shutdown() {
@@ -102,6 +267,11 @@ public class TextToSpeech {
   }
 
   public int setLanguage(Locale locale) {
+    if (loadsVoices) {
+      synchronized (queueLock) {
+        accepted.add(new Item("", null));
+      }
+    }
     return SUCCESS;
   }
 
@@ -113,8 +283,11 @@ public class TextToSpeech {
     return SUCCESS;
   }
 
+  /** Also true while a voice loads; still false for an utterance the engine has only accepted. */
   public boolean isSpeaking() {
-    return false;
+    synchronized (queueLock) {
+      return current != null || playing != null || !audio.isEmpty();
+    }
   }
 
   public int setOnUtteranceProgressListener(UtteranceProgressListener listener) {

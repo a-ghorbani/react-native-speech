@@ -1,105 +1,20 @@
 package com.pocketpalai.speech
 
-import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Handler
 import android.speech.tts.TextToSpeech
-import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.JavaOnlyMap
-import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReadableMap
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.Timeout
-import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
-/**
- * The module against fakes of the framework classes it calls. The test thread is both JavaScript's
- * caller and the main thread: when it waits for the engine, [timeout] fails the test.
- */
-class RNSpeechModuleTest {
-  @get:Rule
-  val timeout: Timeout = Timeout.seconds(10)
-
-  private class Context : BridgeReactContext(ContextWrapper(null)) {
-    override fun getSystemService(name: String): Any = AudioManager()
-    override fun getPackageManager() = PackageManager()
-  }
-
-  private class Result {
-    @Volatile var value: String? = null
-    val promise = Proxy.newProxyInstance(
-      Promise::class.java.classLoader, arrayOf(Promise::class.java)
-    ) { _, method, args ->
-      value = "${method.name} ${args.joinToString(": ")}"
-      null
-    } as Promise
-  }
-
-  private val module by lazy { RNSpeechModule(Context()) }
-  private val engine get() = TextToSpeech.instances.last()
-  private val ducking = JavaOnlyMap.of("ducking", true)
-
-  @Before
-  fun setUp() {
-    TextToSpeech.reset()
-    Handler.reset()
-    AudioManager.holder = null
-    NativeSpeechSpec.events.clear()
-  }
-
-  @After
-  fun tearDown() {
-    TextToSpeech.hangs.values.forEach { it.countDown() }
-  }
-
-  private fun waitUntil(condition: () -> Boolean) {
-    while (!condition()) Thread.sleep(1)
-  }
-
-  private fun call(method: RNSpeechModule.(Promise) -> Unit) = Result().also { module.method(it.promise) }
-
-  /** Also returns once everything the module has asked of the engine so far is done. */
-  private fun ready() {
-    val result = call { getEngines(it) }
-    waitUntil { TextToSpeech.instances.isNotEmpty() }
-    if (engine.listener == null) engine.report(TextToSpeech.SUCCESS)
-    waitUntil { result.value != null }
-  }
-
-  private fun speak(text: String, options: ReadableMap = ducking) =
-    call { speakWithOptions(text, options, it) }
-
-  private fun play(text: String) {
-    speak(text)
-    ready()
-    engine.listener.onStart(engine.lastUtteranceId)
-    ready()
-  }
-
-  /** The engine stops answering in [name]; opening the latch ends the hang. */
-  private fun hangIn(name: String, method: RNSpeechModule.(Promise) -> Unit): Pair<Result, CountDownLatch> {
-    val latch = CountDownLatch(1)
-    TextToSpeech.hangs[name] = latch
-    val result = call(method)
-    waitUntil { TextToSpeech.calls.any { it.endsWith(name) } }
-    return result to latch
-  }
-
-  private fun hangInSpeak(text: String, options: ReadableMap = ducking) =
-    hangIn("speak $text") { speakWithOptions(text, options, it) }
-
-  private fun changeFocus(change: Int) = AudioManager.holder!!.onAudioFocusChange(change)
-
+class RNSpeechModuleTest : SpeechModuleTest() {
   @Test
   fun callsWithNoSpeechToActOnSettleAtOnceAndStartNoEngine() {
     assertEquals("resolve null", call { stop(it) }.value)
@@ -173,8 +88,7 @@ class RNSpeechModuleTest {
 
   @Test
   fun aFocusLossPausesSpeechWhileAnotherSpeakIsWaiting() {
-    RNSpeechModule::class.java.getDeclaredField("isSupportedPausing")
-      .apply { isAccessible = true }.set(module, true)
+    supportPausing()
     ready()
     play("a")
     val (_, latch) = hangIn("getVoices") { getAvailableVoices("", it) }
@@ -209,7 +123,7 @@ class RNSpeechModuleTest {
   fun focusIsReleasedAfterTheLastUtteranceWhileAnotherCallHangs() {
     ready()
     play("a")
-    engine.listener.onDone(engine.lastUtteranceId)
+    finish()
     ready()
     hangInSpeak("b", JavaOnlyMap())
     Handler.advance(4_999)
