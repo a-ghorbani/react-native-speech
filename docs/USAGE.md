@@ -350,7 +350,7 @@ Speech.pause().then(isPaused => {
 
 On the neural engines (Kokoro, Supertonic, Kitten), a pause works at any point of a `speak()` or stream, including between two chunks (while the next one is being synthesized, or while a stream waits for more text). There it resolves `true`, `onPause` fires, and the next chunk waits until `Speech.resume()` (`onResume` fires) or is dropped by `Speech.stop()` or a new utterance (`onStopped` fires). A paused stream's `finalize()` resolves only after it is resumed and has played. Between two utterances there is nothing to pause, and `pause()` resolves `false`.
 
-On Android's OS engine, `pause()` resolves before the engine has stopped. Call `Speech.resume()` only after `onPause`, or after `onFinish` if the utterance ended just then: an earlier `resume()` can drop the paused utterance (`onStopped` fires).
+On Android's OS engine, `pause()` resolves before the engine has stopped. Call `Speech.resume()` only after `onPause`, or after the utterance's `onFinish` or `onError` if it ended just then: an earlier `resume()` can drop the paused utterance (`onStopped` fires). If none of them comes, `resume()` or `stop()` still ends the hold.
 
 #### **Resume Speech**
 
@@ -380,7 +380,7 @@ Subscribe to event callbacks for speech synthesis lifecycle monitoring.
 
 #### **onError**
 
-Triggers when an error occurs. On Android's OS engine, also for an utterance that the engine refused or lost; the queued ones still play.
+Triggers when an error occurs. On Android's OS engine, also for an utterance that the engine refused, or lost (reported once a later one starts); the queued ones still play.
 
 ```ts
 const errorSubscription = Speech.onError(({id}) => {
