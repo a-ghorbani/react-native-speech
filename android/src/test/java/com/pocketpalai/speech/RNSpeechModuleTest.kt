@@ -1,6 +1,7 @@
 package com.pocketpalai.speech
 
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Handler
 import android.speech.tts.TextToSpeech
@@ -31,6 +32,7 @@ class RNSpeechModuleTest {
 
   private class Context : BridgeReactContext(ContextWrapper(null)) {
     override fun getSystemService(name: String): Any = AudioManager()
+    override fun getPackageManager() = PackageManager()
   }
 
   private class Result {
@@ -38,7 +40,7 @@ class RNSpeechModuleTest {
     val promise = Proxy.newProxyInstance(
       Promise::class.java.classLoader, arrayOf(Promise::class.java)
     ) { _, method, args ->
-      value = "${method.name} ${args.last()}"
+      value = "${method.name} ${args.joinToString(": ")}"
       null
     } as Promise
   }
@@ -190,7 +192,7 @@ class RNSpeechModuleTest {
     val (result, _) = hangInSpeak("a")
     assertNotNull(AudioManager.holder)
     Handler.advance(27_000)
-    assertEquals("reject Failed to initialize TTS engine", result.value)
+    assertEquals("reject speech_error: Failed to initialize TTS engine", result.value)
     assertNull(AudioManager.holder)
   }
 
@@ -295,8 +297,34 @@ class RNSpeechModuleTest {
   fun setEngineKeepsTheEngineInUseAndRefusesAnUnknownOne() {
     ready()
     assertEquals("resolve null", call { setEngine("default", it) }.value)
-    assertEquals("reject Engine 'x' is not available", call { setEngine("x", it) }.value)
+    assertEquals(
+      "reject engine_error: Engine 'x' is not available", call { setEngine("x", it) }.value
+    )
     ready()
+    assertEquals(1, TextToSpeech.instances.size)
+  }
+
+  @Test
+  fun setEngineBeforeTheFirstStartRefusesAnEngineThatIsNotInstalledAndChangesNothing() {
+    val refusal = "reject engine_error: Engine 'x' is not available"
+    assertEquals(refusal, call { setEngine("x", it) }.value)
+    val waiting = call { getEngines(it) }
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    assertEquals(refusal, call { setEngine("x", it) }.value)
+
+    ready()
+    assertTrue(waiting.value!!.startsWith("resolve"))
+    assertEquals(1, TextToSpeech.instances.size)
+    assertNull(engine.engine)
+  }
+
+  @Test
+  fun setEngineBeforeTheFirstStartStartsAnInstalledEngine() {
+    val switched = call { setEngine(PackageManager.ENGINE, it) }
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    assertEquals(PackageManager.ENGINE, engine.engine)
+    ready()
+    assertEquals("resolve null", switched.value)
     assertEquals(1, TextToSpeech.instances.size)
   }
 

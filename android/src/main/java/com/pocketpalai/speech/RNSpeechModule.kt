@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.content.Intent
 import android.content.Context
+import android.content.pm.PackageManager
 import android.speech.tts.Voice
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -732,8 +733,16 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  /** Before the first start. Without it the framework would quietly use the default engine instead. */
+  private fun isEngineInstalled(name: String): Boolean {
+    val service = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(name)
+    return reactApplicationContext.packageManager
+      .queryIntentServices(service, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+  }
+
   override fun setEngine(engineName: String, promise: Promise) {
-    if (cachedEngines?.any { it.name == engineName } == false) {
+    val available = cachedEngines?.any { it.name == engineName } ?: isEngineInstalled(engineName)
+    if (!available) {
       promise.reject("engine_error", "Engine '$engineName' is not available")
       return
     }
