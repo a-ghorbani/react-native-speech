@@ -15,6 +15,9 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
 class RNSpeechModuleTest : SpeechModuleTest() {
+  private val closedRefusal =
+    "reject engine_error: Engine '${PackageManager.CLOSED_ENGINE}' is not available"
+
   @Test
   fun callsWithNoSpeechToActOnSettleAtOnceAndStartNoEngine() {
     assertEquals("resolve null", call { stop(it) }.value)
@@ -240,6 +243,60 @@ class RNSpeechModuleTest : SpeechModuleTest() {
     ready()
     assertEquals("resolve null", switched.value)
     assertEquals(1, TextToSpeech.instances.size)
+  }
+
+  /** Samsung's engine: installed, but Android binds the default one for other apps and does not list it. */
+  @Test
+  fun setEngineBeforeTheFirstStartRefusesAnEngineThatIsNotListedAndSpeechPlaysOnTheDefault() {
+    val switched = call { setEngine(PackageManager.CLOSED_ENGINE, it) }
+    speak("a")
+    ready()
+    assertEquals(closedRefusal, switched.value)
+    playOut()
+    assertEquals(listOf("a"), TextToSpeech.heard)
+    assertEquals("resolve null", call { setEngine("default", it) }.value)
+    assertEquals(1, TextToSpeech.instances.size)
+  }
+
+  @Test
+  fun aRefusedEngineIsNotUsedAgainWhenTheEngineRestarts() {
+    val switched = call { setEngine(PackageManager.CLOSED_ENGINE, it) }
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    engine.report(TextToSpeech.ERROR)
+    awaitWorker()
+    Handler.advance(1_000)
+    waitUntil { TextToSpeech.instances.size == 2 }
+    assertNull(engine.engine)
+    ready()
+    assertEquals(closedRefusal, switched.value)
+  }
+
+  @Test
+  fun aRefusedEngineDoesNotReplaceTheOneChosenBeforeIt() {
+    val (first, second) = listOf(PackageManager.ENGINE, PackageManager.CLOSED_ENGINE)
+      .map { name -> call { setEngine(name, it) } }
+    speak("a")
+    while (first.value == null) {
+      waitUntil { TextToSpeech.instances.isNotEmpty() }
+      if (engine.listener == null) engine.report(TextToSpeech.SUCCESS)
+      Thread.sleep(1)
+    }
+    ready()
+    assertEquals("resolve null", first.value)
+    assertEquals(closedRefusal, second.value)
+    assertEquals(PackageManager.ENGINE, engine.engine)
+    playOut()
+    assertEquals(listOf("a"), TextToSpeech.heard)
+  }
+
+  @Test
+  fun setEngineBeforeTheFirstStartFailsAfter27SecondsWhenTheEngineHangs() {
+    val switched = call { setEngine(PackageManager.CLOSED_ENGINE, it) }
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    Handler.advance(26_999)
+    assertNull(switched.value)
+    Handler.advance(1)
+    assertEquals("reject speech_error: Failed to initialize TTS engine", switched.value)
   }
 
   @Test

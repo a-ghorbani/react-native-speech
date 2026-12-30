@@ -84,7 +84,7 @@ abstract class SpeechModuleTest {
   }
 
   /** The fakes are static: what a module does after its test would show up in the next one. */
-  private fun awaitWorker() {
+  protected fun awaitWorker() {
     val worker = field(field(module, "systemTts"), "worker") as Executor
     // A task may have left another one behind the first round.
     repeat(2) {
