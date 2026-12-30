@@ -17,6 +17,8 @@ let mockSpeakError: Error | null = null;
 let mockStartBeforeResolve = false;
 // Set to resolve speak() without an id, like a native module without one.
 let mockNoId = false;
+// Set to reject a text over 4000 characters, as Android's native module does.
+let mockLimit = false;
 // Set to leave speak() waiting, like a hung engine, until `mockHung` rejects it.
 let mockHang = false;
 const mockHung: ((err: Error) => void)[] = [];
@@ -34,6 +36,11 @@ jest.mock('../NativeSpeech', () => {
     }
     if (mockSpeakError) {
       throw mockSpeakError;
+    }
+    if (mockLimit && text.length > 4000) {
+      throw new Error(
+        'Text exceeds the maximum input length of 4000 characters',
+      );
     }
     const id = mockNextId++;
     mockQueue.push({id, text});
@@ -110,6 +117,7 @@ beforeEach(async () => {
   mockSpeakError = null;
   mockStartBeforeResolve = false;
   mockNoId = false;
+  mockLimit = false;
   mockHang = false;
   mockHung.length = 0;
   mockSpeakCalls = 0;
@@ -425,6 +433,168 @@ describe('OS engine stream: the system engine did not start', () => {
     startHead();
     finishHead();
     await fin;
+  });
+});
+
+describe('OS engine stream: batches and the native input limit', () => {
+  // Android 8's own service refuses a text of 4000 characters too.
+  const MAX = 3999;
+  const sentences = (count: number) =>
+    Array.from(
+      {length: count},
+      (_, i) => `Sentence number ${i} talks about the harbour and the trams. `,
+    ).join('');
+
+  /** Feeds `parts`, finalizes and plays everything; the texts in play order. */
+  const play = async (parts: string[]) => {
+    const stream = Speech.createSpeechStream();
+    const events: [number, number, number, string][] = [];
+    stream.onProgress(e =>
+      events.push([
+        e.batchIndex,
+        e.streamRange.start,
+        e.streamRange.end,
+        e.chunkText,
+      ]),
+    );
+    for (const part of parts) {
+      stream.append(part);
+      await tick(1);
+    }
+    let settled: unknown;
+    const fin = stream.finalize().then(
+      () => (settled = 'resolved'),
+      e => (settled = e),
+    );
+    const texts: string[] = [];
+    while (settled === undefined) {
+      if (mockQueue.length > 0) {
+        texts.push(startHead().text);
+        finishHead();
+      }
+      await tick(1);
+    }
+    await fin;
+    return {texts, events, settled};
+  };
+
+  /** Every character is spoken once, in order, and each range points at its text. */
+  const expectAllSpoken = (
+    {texts, events, settled}: Awaited<ReturnType<typeof play>>,
+    input: string,
+  ) => {
+    expect(settled).toBe('resolved');
+    expect(texts.join('')).toBe(input);
+    expect(Math.max(...texts.map(t => t.length))).toBeLessThanOrEqual(MAX);
+    expect(events.map(e => e[0])).toEqual(texts.map((_, i) => i));
+    for (const [, start, end, text] of events) {
+      expect(input.slice(start, end)).toBe(text);
+    }
+  };
+
+  beforeEach(() => {
+    mockLimit = true;
+  });
+
+  test('6,000+ characters appended at once: cut at sentence ends', async () => {
+    const input = sentences(120) + 'And this tail has no end';
+    expect(input.length).toBeGreaterThan(6000);
+    const played = await play([input]);
+    expectAllSpoken(played, input);
+    for (const text of played.texts.slice(0, -1)) {
+      expect(text).toMatch(/trams\. $/);
+    }
+  });
+
+  test('a single 5,000-character sentence: cut between words', async () => {
+    const input = 'harbour '.repeat(625).trim() + '.';
+    const played = await play([input]);
+    expectAllSpoken(played, input);
+    expect(played.texts).toHaveLength(2);
+    expect(played.texts[0]).toMatch(/harbour $/);
+  });
+
+  test('a long first sentence is cut too, and the stream goes on', async () => {
+    const input = 'harbour '.repeat(625).trim() + '. Bravo two. Charlie.';
+    expectAllSpoken(await play([input]), input);
+  });
+
+  test('no space at all: hard cut that keeps surrogate pairs whole', async () => {
+    const input = 'x' + '😀'.repeat(4500);
+    const played = await play([input]);
+    expectAllSpoken(played, input);
+    for (const text of played.texts) {
+      expect(text).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
+    }
+  });
+
+  test('Chinese text without spaces is cut after its full stops', async () => {
+    const input = '今天天气很好我们去海边散步。'.repeat(600);
+    const played = await play([input]);
+    expectAllSpoken(played, input);
+    for (const text of played.texts) {
+      expect(text).toMatch(/。$/);
+    }
+  });
+
+  test('a batch of exactly the limit stays whole; one more is cut', async () => {
+    const at = 'ab '.repeat(1333);
+    expect(at).toHaveLength(MAX);
+    expect((await play([at])).texts).toEqual([at]);
+    const over = at + 'c';
+    expect((await play([over])).texts).toEqual([at, 'c']);
+  });
+
+  test('a run of 4,000+ spaces is not sent on its own', async () => {
+    const input = 'Alpha' + ' '.repeat(9000) + 'bravo.';
+    const {texts, settled} = await play([input]);
+    expect(settled).toBe('resolved');
+    expect(texts.map(t => t.trim())).toEqual(['Alpha', 'bravo.']);
+  });
+
+  test('without a native limit (iOS) nothing is cut', async () => {
+    mockLimit = false;
+    const limit = Speech.maxInputLength;
+    (Speech as any).maxInputLength = Number.MAX_VALUE;
+    try {
+      const input = 'harbour '.repeat(2000);
+      expect((await play([input])).texts).toEqual([input]);
+    } finally {
+      (Speech as any).maxInputLength = limit;
+    }
+  });
+
+  test('typical LLM replies: the same batches as before the limit', async () => {
+    const tokens = (reply: string) => reply.match(/\s*\S+|\s+$/g)!;
+    const paragraph =
+      'Sure! Here is a short plan. First, boil 3.5 litres of water; then add the pasta. Dr. Smith says it takes 9 min.\n\nEnjoy';
+    const list =
+      'Three ideas:\n\n- Walk by the sea\n- Read a book. Slowly.\n- Call a friend\n\nWhich one do you like?';
+    const cjk = '你好！今天天气很好。我们去散步吧，好吗？好的';
+    expect((await play(tokens(paragraph))).texts).toEqual([
+      'Sure! ',
+      'Here is a short plan. ',
+      'First, boil 3.5 litres of water; then add the pasta. ',
+      'Dr. ',
+      'Smith says it takes 9 min.\n\n',
+      'Enjoy',
+    ]);
+    expect((await play(tokens(list))).texts).toEqual([
+      'Three ideas:\n\n- Walk by the sea\n- Read a book. ',
+      'Slowly.\n',
+      '- Call a friend\n\nWhich one do you like?',
+    ]);
+    expect((await play([...cjk])).texts).toEqual([
+      '你好！',
+      '今天天气很好。',
+      '我们去散步吧，好吗？',
+      '好的',
+    ]);
+    expect((await play([paragraph])).texts).toEqual([
+      'Sure! ',
+      'Here is a short plan. First, boil 3.5 litres of water; then add the pasta. Dr. Smith says it takes 9 min.\n\n',
+      'Enjoy',
+    ]);
   });
 });
 

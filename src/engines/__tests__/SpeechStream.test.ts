@@ -544,4 +544,80 @@ describe('SpeechStream', () => {
       expect.objectContaining({message: 'synth-failed'}),
     );
   });
+
+  describe('maxBatchChars', () => {
+    const sentence = 'The old tram climbs the hill. ';
+    const start = (maxBatchChars?: number) => {
+      const {synthesize, calls} = makeControllableSynth();
+      const stream = new SpeechStreamImpl({
+        synthesize,
+        stop: jest.fn(async () => {}),
+        maxBatchChars,
+      });
+      const texts = () => calls.map(c => c.text);
+      const finishAll = async () => {
+        for (let i = 0; i < calls.length; i++) {
+          calls[i]!.resolve();
+          await flushMicrotasks();
+        }
+      };
+      return {stream, calls, texts, finishAll};
+    };
+
+    test('text that builds up behind a slow batch goes out in several', async () => {
+      const {stream, calls, texts, finishAll} = start(3999);
+      stream.append(sentence);
+      // Queued behind the first batch; the rest stays in the buffer.
+      stream.append(sentence.repeat(11));
+      for (let i = 0; i < 200; i++) {
+        stream.append(sentence);
+      }
+      await flushMicrotasks();
+      expect(calls).toHaveLength(1);
+
+      calls[0]!.resolve();
+      await flushMicrotasks();
+      // 133 sentences fit; the other 67 follow, then what comes later.
+      stream.append('Later text. ');
+      const fin = stream.finalize();
+      await finishAll();
+      await fin;
+      expect(texts()).toEqual([
+        sentence,
+        sentence.repeat(11),
+        sentence.repeat(133),
+        sentence.repeat(67),
+        'Later text. ',
+      ]);
+    });
+
+    test('cancel() drops the pieces not started yet', async () => {
+      const {stream, texts, finishAll} = start(50);
+      stream.append(sentence.repeat(1) + 'word '.repeat(30));
+      const fin = stream.finalize();
+      await stream.cancel();
+      await finishAll();
+      await fin;
+      expect(texts()).toEqual([sentence]);
+    });
+
+    test.each([undefined, 3999])(
+      'normal batches do not depend on it (%s)',
+      async maxBatchChars => {
+        const {stream, texts, finishAll} = start(maxBatchChars);
+        for (let i = 0; i < 25; i++) {
+          stream.append(sentence);
+        }
+        stream.append('The end');
+        const fin = stream.finalize();
+        await finishAll();
+        await fin;
+        expect(texts()).toEqual([
+          sentence,
+          sentence.repeat(10),
+          sentence.repeat(14) + 'The end',
+        ]);
+      },
+    );
+  });
 });

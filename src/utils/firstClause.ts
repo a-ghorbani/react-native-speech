@@ -67,6 +67,11 @@ function lastMatchEnd(re: RegExp, text: string, limit: number): number {
   return end;
 }
 
+/** End of the last sentence end at or before `limit`, or -1. */
+export function lastSentenceEnd(text: string, limit: number): number {
+  return lastMatchEnd(SENTENCE_END_RE, text, limit);
+}
+
 /** End of the last clause mark (ASCII or CJK) at or before `limit`, or -1. */
 export function lastClauseEnd(text: string, limit: number): number {
   return Math.max(
