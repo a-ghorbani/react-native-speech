@@ -480,6 +480,34 @@ class SpeechOrderTest : SpeechModuleTest() {
   }
 
   @Test
+  fun anUtteranceIsSpokenWithItsOwnVolumeOrElseTheGlobalOne() {
+    module.initialize(JavaOnlyMap.of("volume", 0.5))
+    speak("a", JavaOnlyMap.of("volume", 0.2))
+    speak("b", JavaOnlyMap())
+    spoken += call { speak("c", it) }
+    speak("d", JavaOnlyMap.of("volume", 3.0))
+    speak("e", JavaOnlyMap.of("volume", -1.0))
+    playOut()
+    assertEquals(listOf("a 0.2", "b 0.5", "c 0.5", "d 1.0", "e 0.0"), TextToSpeech.volumes)
+  }
+
+  @Test
+  fun aResumedUtteranceKeepsItsVolume() {
+    ready()
+    speak("one two", JavaOnlyMap.of("volume", 0.2))
+    ready()
+    engine.synthesize()
+    engine.play()
+    engine.deliver()
+    engine.listener.onRangeStart(engine.lastUtteranceId, 4, 7, 0)
+    call { pause(it) }
+    playOut()
+    call { resume(it) }
+    playOut()
+    assertEquals(listOf("one two 0.2", "two 0.2"), TextToSpeech.volumes)
+  }
+
+  @Test
   fun pauseHoldsTheNextUtteranceWhenThePlayingOneHasJustEnded() {
     ready()
     play("a")

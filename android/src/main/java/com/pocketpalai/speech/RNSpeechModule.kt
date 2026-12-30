@@ -96,8 +96,8 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
         startedEngine
       ).also {
         lastCreated = it
-        // Asks the package manager, not the engine.
-        cachedEngines = it.engines
+        // Asks the package manager, not the engine. A throw here would leave the instance bound.
+        runCatching { it.engines }.onSuccess { engines -> cachedEngines = engines }
       }
     },
     configure = ::configureEngine,
@@ -338,9 +338,9 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     neuralFocusManager
   }
 
-  private fun getSpeechParams(): Bundle {
+  private fun getSpeechParams(options: Map<String, Any>): Bundle {
     val params = Bundle()
-    val volume = (globalOptions["volume"] as? Number)?.toFloat() ?: 1.0f
+    val volume = ((options["volume"] ?: globalOptions["volume"]) as? Number)?.toFloat() ?: 1.0f
     params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
     return params
   }
@@ -588,7 +588,7 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
         item.status = SpeechStatus.SPEAKING
         applyOptions(item.options)
         val text = item.text.substring(item.offset)
-        val result = synthesizer.speak(text, TextToSpeech.QUEUE_ADD, getSpeechParams(), item.utteranceId)
+        val result = synthesizer.speak(text, TextToSpeech.QUEUE_ADD, getSpeechParams(item.options), item.utteranceId)
         if (result == TextToSpeech.SUCCESS) break
         failItem(item)
       }
