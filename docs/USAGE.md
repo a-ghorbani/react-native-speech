@@ -90,7 +90,7 @@ The `Speech` class static constants.
 
 The **maximum number of characters** allowed in a single call to the speak methods.
 
-Android enforces this limit, which is determined by `TextToSpeech.getMaxSpeechInputLength`. If your text exceeds this limit, you must manually split it into smaller utterances on the JavaScript side. (_iOS has no synthesis system limit, and by default, the speech class returns `Number.MAX_VALUE`_)
+Android enforces this limit, which is determined by `TextToSpeech.getMaxSpeechInputLength`. If your text exceeds this limit, you must manually split it into smaller utterances on the JavaScript side. A stream (`Speech.createSpeechStream()`) splits for you: a batch over the limit goes out as several utterances, cut at sentence ends, or between words when one sentence is too long. (_iOS has no synthesis system limit, and by default, the speech class returns `Number.MAX_VALUE`_)
 
 ### Getting Available Voices
 

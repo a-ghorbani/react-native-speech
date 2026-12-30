@@ -21,8 +21,10 @@
  *     (b) the prior batch finishes with text still buffered (underrun),
  *     (c) `finalize()` is called.
  *
+ * A flush longer than `maxBatchChars` goes out as several batches.
+ *
  * Batches are serialised — at most one batch is in flight and at most
- * one is pre-queued. The `synthesize` and `stop` hooks are injected so
+ * one flush is pre-queued. The `synthesize` and `stop` hooks are injected so
  * the class has no compile-time dependency on Speech / engines (which
  * keeps it trivially unit-testable).
  */
@@ -36,7 +38,11 @@ import type {
   StreamProgressEvent,
 } from '../types';
 import {isEngineStartFailure} from '../utils/engineStartFailure';
-import {SENTENCE_END_RE} from '../utils/firstClause';
+import {
+  SENTENCE_END_RE,
+  lastSentenceEnd,
+  lastWordEnd,
+} from '../utils/firstClause';
 import {createComponentLogger} from '../utils/logger';
 
 const log = createComponentLogger('SpeechStream', 'Api');
@@ -78,6 +84,8 @@ export interface SpeechStreamConfig {
     text: string,
     onStart: ChunkProgressCallback,
   ) => Promise<{ended: Promise<void>}>;
+  /** Longest text one batch may hold; no limit when absent. */
+  maxBatchChars?: number;
   /** User-supplied options — only `targetChars` and `onError` are read here. */
   options?: SpeechStreamOptions;
 }
@@ -126,6 +134,7 @@ export class SpeechStreamImpl implements ISpeechStream {
   private progressUnsub: (() => void) | null = null;
 
   private readonly targetChars: number;
+  private readonly maxBatchChars: number;
   private readonly synthesize: (text: string) => Promise<void>;
   private readonly queueBatch?: SpeechStreamConfig['queueBatch'];
   private readonly stopFn: () => Promise<void>;
@@ -143,6 +152,7 @@ export class SpeechStreamImpl implements ISpeechStream {
       1,
       config.options?.targetChars ?? DEFAULT_TARGET_CHARS,
     );
+    this.maxBatchChars = config.maxBatchChars ?? Infinity;
     this.onError = config.options?.onError;
 
     if (config.engineStreamFactory) {
@@ -305,7 +315,7 @@ export class SpeechStreamImpl implements ISpeechStream {
     if (this.cancelled) {
       return;
     }
-    // Never queue more than one batch ahead — keeps memory bounded and
+    // Never queue more than one flush ahead — keeps memory bounded and
     // preserves the underrun signal (inflight === null && queue empty).
     if (this.queue.length > 0) {
       return;
@@ -364,7 +374,16 @@ export class SpeechStreamImpl implements ISpeechStream {
     log.info(
       `flush[${reason}]: ${text.length} chars, buffer_after=${this.buffer.length}, t+${this.rel()}ms`,
     );
-    this.queue.push({text, startOffset, batchIndex: this.batchCount});
+    for (const piece of splitToFit(text, this.maxBatchChars)) {
+      if (piece.trim().length > 0) {
+        this.queue.push({
+          text: piece,
+          startOffset,
+          batchIndex: this.batchCount + this.queue.length,
+        });
+      }
+      startOffset += piece.length;
+    }
     this.pump();
   }
 
@@ -577,4 +596,27 @@ function extractAllCompleteSentences(
     return null;
   }
   return {head, tail: text.slice(lastEnd)};
+}
+
+/**
+ * Cut `text` into pieces of at most `max` characters: after the last
+ * sentence end that fits, else after the last word, else at `max`.
+ */
+function splitToFit(text: string, max: number): string[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (rest.length > max) {
+    let end = lastSentenceEnd(rest, max);
+    if (end === -1) {
+      end = lastWordEnd(rest, max);
+    }
+    if (end === -1) {
+      // Half a surrogate pair would be lost on both sides of the cut.
+      end = /[\uD800-\uDBFF]/.test(rest[max - 1]!) ? max - 1 : max;
+    }
+    pieces.push(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  pieces.push(rest);
+  return pieces;
 }
