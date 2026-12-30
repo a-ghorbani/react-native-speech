@@ -75,7 +75,12 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
   // Also set while it starts; until it is ready only defaultEngine, which is no engine call, is read.
   @Volatile private var lastCreated: TextToSpeech? = null
 
-  @Volatile private var selectedEngine: String? = null
+  // Every setEngine() that was not refused at once, in order.
+  private val requestedEngines = CopyOnWriteArrayList<String>()
+  private val selectedEngine: String? get() = requestedEngines.lastOrNull { isListed(it) != false }
+  // The one the current instance was created with. Only the worker uses it.
+  private var startedEngine: String? = null
+  // Known once an instance has been created.
   @Volatile private var cachedEngines: List<TextToSpeech.EngineInfo>? = null
 
   private val systemTts = SystemTts(
@@ -84,11 +89,16 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
       .apply { allowCoreThreadTimeOut(true) },
     schedule = { delayMs, task -> mainHandler.postDelayed(task, delayMs) },
     create = { onInit ->
+      startedEngine = selectedEngine
       TextToSpeech(
         reactApplicationContext,
         { status -> onInit(status == TextToSpeech.SUCCESS) },
-        selectedEngine
-      ).also { lastCreated = it }
+        startedEngine
+      ).also {
+        lastCreated = it
+        // Asks the package manager, not the engine.
+        cachedEngines = it.engines
+      }
     },
     configure = ::configureEngine,
     stopSpeech = ::dropOsSpeech,
@@ -371,7 +381,14 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
 
   private fun configureEngine(engine: TextToSpeech) {
     synthesizer = engine
-    cachedEngines = synthesizer.engines
+    // Not listed: Android has started the default engine instead. That will do, unless the app chose
+    // another one before.
+    selectedEngine?.let {
+      if (it != startedEngine) {
+        systemTts.restart()
+        return
+      }
+    }
     synthesizer.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
       override fun onStart(utteranceId: String) {
         systemTts.post {
@@ -780,7 +797,13 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** Before the first start. Without it the framework would quietly use the default engine instead. */
+  /** Null until the list is known. */
+  private fun isListed(engineName: String): Boolean? = cachedEngines?.any { it.name == engineName }
+
+  /**
+   * While no engine is ready. An installed engine can still be closed to other apps (Samsung's), so
+   * setEngine() looks at the list too, once one is.
+   */
   private fun isEngineInstalled(name: String): Boolean {
     val service = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(name)
     return reactApplicationContext.packageManager
@@ -788,20 +811,26 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
   }
 
   override fun setEngine(engineName: String, promise: Promise) {
-    val available = cachedEngines?.any { it.name == engineName } ?: isEngineInstalled(engineName)
+    val refuse = { promise.reject("engine_error", "Engine '$engineName' is not available") }
+    val ready = systemTts.engine
+    // A list from a start that failed may be out of date.
+    val available =
+      if (ready != null) isListed(engineName) == true else isEngineInstalled(engineName)
     if (!available) {
-      promise.reject("engine_error", "Engine '$engineName' is not available")
+      refuse()
       return
     }
-    systemTts.engine?.let { engine ->
+    ready?.let { engine ->
       if ((selectedEngine ?: engine.defaultEngine) == engineName) {
         promise.resolve(null)
         return
       }
     }
-    selectedEngine = engineName
+    requestedEngines += engineName
     systemTts.restart()
-    ensureInitialized(promise) { promise.resolve(null) }
+    ensureInitialized(promise) {
+      if (isListed(engineName) == false) refuse() else promise.resolve(null)
+    }
   }
 
    override fun openVoiceDataInstaller(promise: Promise) {
