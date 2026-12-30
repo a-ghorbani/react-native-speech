@@ -812,14 +812,15 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
 
   override fun setEngine(engineName: String, promise: Promise) {
     val refuse = { promise.reject("engine_error", "Engine '$engineName' is not available") }
+    val ready = systemTts.engine
     // A list from a start that failed may be out of date.
     val available =
-      if (systemTts.engine != null) isListed(engineName) == true else isEngineInstalled(engineName)
+      if (ready != null) isListed(engineName) == true else isEngineInstalled(engineName)
     if (!available) {
       refuse()
       return
     }
-    systemTts.engine?.let { engine ->
+    ready?.let { engine ->
       if ((selectedEngine ?: engine.defaultEngine) == engineName) {
         promise.resolve(null)
         return

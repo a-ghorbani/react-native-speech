@@ -303,6 +303,7 @@ class RNSpeechModuleTest : SpeechModuleTest() {
     TextToSpeech.listed = emptyList()
     val failed = call { getEngines(it) }
     waitUntil { TextToSpeech.instances.isNotEmpty() }
+    awaitWorker()
     Handler.advance(27_000)
     assertEquals("reject speech_error: Failed to initialize TTS engine", failed.value)
 
