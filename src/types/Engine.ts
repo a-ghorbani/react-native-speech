@@ -416,6 +416,11 @@ export interface SpeechStreamOptions extends SynthesisOptions {
    * Called when synthesis of a batch fails. Errors from individual batches
    * do not reject `append()` (which is synchronous). `finalize()` rejects
    * with the first error encountered if any batch failed.
+   *
+   * On Android's OS engine, a batch that fails because the system speech
+   * engine did not start ends the stream: the remaining text is dropped,
+   * later `append()` calls are ignored, and `finalize()` rejects with that
+   * error.
    */
   onError?: (error: Error) => void;
 }
@@ -469,7 +474,8 @@ export interface SpeechStream {
   /**
    * Append text to the buffer. Non-blocking and never throws. Safe to
    * call at any rate — the stream batches internally. Calls after
-   * `finalize()` or `cancel()` are silently ignored.
+   * `finalize()` or `cancel()` are silently ignored, as are calls after
+   * the system speech engine did not start (see `onError`).
    */
   append(text: string): void;
 

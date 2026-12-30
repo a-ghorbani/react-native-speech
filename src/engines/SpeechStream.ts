@@ -35,6 +35,7 @@ import type {
   SpeechStreamOptions,
   StreamProgressEvent,
 } from '../types';
+import {isEngineStartFailure} from '../utils/engineStartFailure';
 import {SENTENCE_END_RE} from '../utils/firstClause';
 import {createComponentLogger} from '../utils/logger';
 
@@ -109,6 +110,8 @@ export class SpeechStreamImpl implements ISpeechStream {
   private firstFlushDone = false;
   private finalized = false;
   private cancelled = false;
+  // The system engine did not start: the stream has ended.
+  private engineFailed = false;
   private firstError: Error | null = null;
 
   private drainResolvers: Array<() => void> = [];
@@ -196,6 +199,10 @@ export class SpeechStreamImpl implements ISpeechStream {
       return;
     }
     if (!text) {
+      return;
+    }
+    if (this.engineFailed) {
+      log.debug(`append ignored: engine did not start, +${text.length}`);
       return;
     }
 
@@ -409,7 +416,13 @@ export class SpeechStreamImpl implements ISpeechStream {
     this.inflight = run
       .catch(err => {
         const error = err instanceof Error ? err : new Error(String(err));
-        if (!this.firstError) {
+        if (isEngineStartFailure(error)) {
+          // Each further batch would wait for the engine's timeout again.
+          this.engineFailed = true;
+          this.firstError = error;
+          this.buffer = '';
+          this.queue = [];
+        } else if (!this.firstError) {
           this.firstError = error;
         }
         if (this.onError) {
