@@ -437,7 +437,7 @@ describe('OS engine stream: the system engine did not start', () => {
 });
 
 describe('OS engine stream: batches and the native input limit', () => {
-  // Android 8's own service refuses a text of 4000 characters too.
+  // The service of Android 8 and 9 refuses a text of 4000 characters too.
   const MAX = 3999;
   const sentences = (count: number) =>
     Array.from(

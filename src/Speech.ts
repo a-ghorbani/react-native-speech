@@ -503,7 +503,7 @@ export default class Speech {
                 onStart,
               )
           : undefined,
-      // One less: Android 8's TTS service refuses a text of the full length.
+      // One less: the TTS service of Android 8 and 9 refuses a text of the full length.
       maxBatchChars:
         Speech.currentEngine === TTSEngine.OS_NATIVE
           ? Speech.maxInputLength - 1
