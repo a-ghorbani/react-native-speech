@@ -138,7 +138,7 @@ Speech.getAvailableVoices('en-US').then(voices => {
 
 These methods are available only on the Android platform and allow you to manage the underlying text-to-speech engine.
 
-The engine starts on first use: the first OS `speak()`, `speakWithOptions()` or stream, `getAvailableVoices()`, `getEngines()` or `setEngine()`. If it hangs, all waiting calls reject 27 s after the oldest one was made (`setEngine()` restarts the 27 s), every utterance already queued ends with `onStopped`, and the next call starts it again.
+The engine starts on first use: the first OS `speak()`, `speakWithOptions()` or stream, `getAvailableVoices()`, `getEngines()` or `setEngine()`. If it hangs, all waiting calls reject 27 s after the oldest one was made (`setEngine()` restarts the 27 s), every utterance already queued ends with `onStopped`, and the next call starts it again. A stream does not try again: the first batch that fails because the engine did not start ends it, so `onError` fires once, the remaining text is dropped, later `append()` calls are ignored, and `finalize()` rejects with that error (code `speech_error`, message `Failed to initialize TTS engine`). After any other error a stream skips that batch and goes on.
 
 To make the first `speak()` start sooner, call `getEngines()` early: it loads the engine and its voice. It rejects if the engine hangs, so catch that:
 

@@ -17,6 +17,10 @@ let mockSpeakError: Error | null = null;
 let mockStartBeforeResolve = false;
 // Set to resolve speak() without an id, like a native module without one.
 let mockNoId = false;
+// Set to leave speak() waiting, like a hung engine, until `mockHung` rejects it.
+let mockHang = false;
+const mockHung: ((err: Error) => void)[] = [];
+let mockSpeakCalls = 0;
 
 jest.mock('../NativeSpeech', () => {
   const emitter = (name: string) => (cb: Listener) => {
@@ -24,6 +28,10 @@ jest.mock('../NativeSpeech', () => {
     return {remove: () => mockListeners[name]!.delete(cb)};
   };
   const speak = jest.fn(async (text: string) => {
+    mockSpeakCalls++;
+    if (mockHang) {
+      return new Promise<number>((_, reject) => mockHung.push(reject));
+    }
     if (mockSpeakError) {
       throw mockSpeakError;
     }
@@ -102,6 +110,9 @@ beforeEach(async () => {
   mockSpeakError = null;
   mockStartBeforeResolve = false;
   mockNoId = false;
+  mockHang = false;
+  mockHung.length = 0;
+  mockSpeakCalls = 0;
   progress.length = 0;
   unsub = Speech.onChunkProgress(e => progress.push(e));
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -250,6 +261,170 @@ describe('OS engine stream: progress and playback state', () => {
       'speak:Alpha one.',
       'speak:Bravo two.',
     ]);
+  });
+});
+
+describe('OS engine stream: the system engine did not start', () => {
+  const nativeError = (message: string) =>
+    Object.assign(new Error(message), {code: 'speech_error'});
+  const startFailure = nativeError('Failed to initialize TTS engine');
+  const spoken = () => mockLog.filter(l => l.startsWith('speak:'));
+
+  /** Rejects the native speak() in progress, as after its 27 s. */
+  const failSpeak = async (error: Error) => {
+    mockHung.shift()?.(error);
+    await tick();
+  };
+
+  /** `text` in flight on a hung engine, then failed. */
+  const deadStream = async (text: string) => {
+    mockHang = true;
+    const stream = Speech.createSpeechStream();
+    stream.append(text);
+    await tick();
+    await failSpeak(startFailure);
+    return stream;
+  };
+
+  test('2 batches, finalized at once: finalize() rejects after the first failure', async () => {
+    mockHang = true;
+    const onError = jest.fn();
+    const stream = Speech.createSpeechStream(undefined, {onError});
+    stream.append('Alpha one. Bravo two.');
+    const settled = jest.fn();
+    stream.finalize().then(
+      () => settled('resolved'),
+      e => settled(e),
+    );
+    await tick();
+    await failSpeak(startFailure);
+    expect(settled.mock.calls).toEqual([[startFailure]]);
+    expect(onError.mock.calls).toEqual([[startFailure]]);
+    expect(mockSpeakCalls).toBe(1);
+    await expect(stream.finalize()).resolves.toBeUndefined();
+  });
+
+  test('5 batches as text arrives: one native speak(), one onError, later append() ignored', async () => {
+    mockHang = true;
+    const onError = jest.fn();
+    const stream = Speech.createSpeechStream(undefined, {
+      onError,
+      targetChars: 1,
+    });
+    // One batch in flight, one queued, one buffered; two more come later.
+    stream.append('Alpha one. ');
+    stream.append('Bravo two. ');
+    stream.append('Charlie three. ');
+    await tick();
+    for (const late of ['Delta four. ', 'Echo five. ', '', '', '']) {
+      await failSpeak(startFailure);
+      stream.append(late);
+      await tick();
+    }
+    await expect(stream.finalize()).rejects.toBe(startFailure);
+    expect(onError.mock.calls).toEqual([[startFailure]]);
+    expect(mockSpeakCalls).toBe(1);
+  });
+
+  test('append() and finalize() called from onError', async () => {
+    mockHang = true;
+    let fin: Promise<unknown> | undefined;
+    const stream = Speech.createSpeechStream(undefined, {
+      onError: () => {
+        stream.append('Bravo two. ');
+        fin ??= stream.finalize().catch(e => e);
+      },
+    });
+    stream.append('Alpha one. ');
+    await tick();
+    await failSpeak(startFailure);
+    expect(mockSpeakCalls).toBe(1);
+    await expect(fin).resolves.toBe(startFailure);
+  });
+
+  test('another speech_error skips its batch; the next one plays', async () => {
+    mockHang = true;
+    const onError = jest.fn();
+    const stream = Speech.createSpeechStream(undefined, {onError});
+    stream.append('Alpha one. Bravo two. ');
+    const fin = stream.finalize().catch(e => e);
+    await tick();
+    mockHang = false;
+    const tooLong = nativeError(
+      'Text exceeds the maximum input length of 4000 characters',
+    );
+    await failSpeak(tooLong);
+    expect(spoken()).toEqual(['speak:Bravo two.']);
+    startHead();
+    finishHead();
+    expect(await fin).toBe(tooLong);
+    expect(onError.mock.calls).toEqual([[tooLong]]);
+  });
+
+  test('finalize() rejects with the start failure, not an earlier error', async () => {
+    mockHang = true;
+    const stream = Speech.createSpeechStream();
+    stream.append('Alpha one. Bravo two. ');
+    const fin = stream.finalize().catch(e => e);
+    await tick();
+    await failSpeak(nativeError('boom'));
+    await failSpeak(startFailure);
+    expect(await fin).toBe(startFailure);
+  });
+
+  test('a batch already queued ends with onStopped, then finalize() rejects', async () => {
+    const stream = Speech.createSpeechStream(undefined, {targetChars: 1});
+    stream.append('Alpha one. ');
+    await tick();
+    mockHang = true;
+    stream.append('Bravo two. ');
+    const fin = stream.finalize().catch(e => e);
+    await tick();
+    // Android ends every queued utterance before it rejects the waiting calls.
+    mockEmit('onStopped', mockQueue.shift()!.id);
+    await failSpeak(startFailure);
+    expect(await fin).toBe(startFailure);
+  });
+
+  test('cancel() from onError: finalize() still rejects, once', async () => {
+    mockHang = true;
+    const onError = jest.fn(() => {
+      stream.cancel();
+    });
+    const stream = Speech.createSpeechStream(undefined, {onError});
+    stream.append('Alpha one. Bravo two. ');
+    const fin = stream.finalize().catch(e => e);
+    await tick();
+    await failSpeak(startFailure);
+    expect(await fin).toBe(startFailure);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(mockSpeakCalls).toBe(1);
+  });
+
+  test('cancel() of the ended stream does not stop a later speak()', async () => {
+    const stream = await deadStream('Alpha one. ');
+    mockHang = false;
+    await Speech.speak('Bravo two.');
+    mockLog.length = 0;
+    await stream.cancel();
+    expect(mockLog).toEqual([]);
+    startHead();
+    finishHead();
+  });
+
+  test('Speech.stop() after the failure is harmless and a new stream plays', async () => {
+    const dead = await deadStream('Alpha one. ');
+    mockHang = false;
+    await Speech.stop();
+    const stream = Speech.createSpeechStream();
+    stream.append('Bravo two. ');
+    dead.append('Charlie three. ');
+    const fin = stream.finalize();
+    await tick();
+    expect(spoken()).toEqual(['speak:Bravo two.']);
+    startHead();
+    finishHead();
+    await fin;
   });
 });
 
