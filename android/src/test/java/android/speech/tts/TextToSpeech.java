@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.stream.Collectors;
 
 /**
  * Like the framework, holds {@link #startLock} while it calls onInit and in every engine call.
@@ -80,6 +81,8 @@ public class TextToSpeech {
   /** What was played, in order: the text, or "text (cut)". */
   public static final List<String> heard = new CopyOnWriteArrayList<>();
   public static volatile boolean loadsVoices;
+  /** The names getEngines() lists. */
+  public static volatile List<String> listed;
 
   public static void reset() {
     instances.clear();
@@ -89,6 +92,7 @@ public class TextToSpeech {
     rates.clear();
     heard.clear();
     loadsVoices = false;
+    listed = Arrays.asList("default", "other");
   }
 
   public static int getMaxSpeechInputLength() {
@@ -316,7 +320,7 @@ public class TextToSpeech {
   }
 
   public List<EngineInfo> getEngines() {
-    return Arrays.asList(new EngineInfo("default"), new EngineInfo("other"));
+    return listed.stream().map(EngineInfo::new).collect(Collectors.toList());
   }
 
   public String getDefaultEngine() {

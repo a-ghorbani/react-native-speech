@@ -299,6 +299,24 @@ class RNSpeechModuleTest : SpeechModuleTest() {
   }
 
   @Test
+  fun setEngineStartsAnEngineInstalledAfterAFailedStart() {
+    TextToSpeech.listed = emptyList()
+    val failed = call { getEngines(it) }
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    Handler.advance(27_000)
+    assertEquals("reject speech_error: Failed to initialize TTS engine", failed.value)
+
+    TextToSpeech.listed = listOf(PackageManager.ENGINE)
+    val switched = call { setEngine(PackageManager.ENGINE, it) }
+    waitUntil { TextToSpeech.instances.size == 2 }
+    engine.report(TextToSpeech.SUCCESS)
+    waitUntil { TextToSpeech.instances.size == 3 }
+    ready()
+    assertEquals("resolve null", switched.value)
+    assertEquals(PackageManager.ENGINE, engine.engine)
+  }
+
+  @Test
   fun setEngineBeforeTheFirstStartFailsAfter27SecondsWhenTheEngineHangs() {
     val switched = call { setEngine(PackageManager.CLOSED_ENGINE, it) }
     waitUntil { TextToSpeech.instances.isNotEmpty() }

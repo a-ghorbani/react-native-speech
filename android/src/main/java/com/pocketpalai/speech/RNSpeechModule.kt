@@ -801,8 +801,8 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
   private fun isListed(engineName: String): Boolean? = cachedEngines?.any { it.name == engineName }
 
   /**
-   * Before the list is known. An installed engine can still be closed to other apps (Samsung's), so
-   * setEngine() looks at the list too, once there is one.
+   * While no engine is ready. An installed engine can still be closed to other apps (Samsung's), so
+   * setEngine() looks at the list too, once one is.
    */
   private fun isEngineInstalled(name: String): Boolean {
     val service = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(name)
@@ -812,7 +812,10 @@ class RNSpeechModule(reactContext: ReactApplicationContext) :
 
   override fun setEngine(engineName: String, promise: Promise) {
     val refuse = { promise.reject("engine_error", "Engine '$engineName' is not available") }
-    if (!(isListed(engineName) ?: isEngineInstalled(engineName))) {
+    // A list from a start that failed may be out of date.
+    val available =
+      if (systemTts.engine != null) isListed(engineName) == true else isEngineInstalled(engineName)
+    if (!available) {
       refuse()
       return
     }
