@@ -179,6 +179,8 @@ Speech.getEngines().then(engines => {
 
 Sets the text-to-speech engine to use for all subsequent synthesis.
 
+It rejects with `engine_error` when the engine is not one that `getEngines()` lists, and speech goes on with the engine used before. Samsung TTS is an example: Samsung blocks other apps from it.
+
 **API Definition**
 
 ```ts

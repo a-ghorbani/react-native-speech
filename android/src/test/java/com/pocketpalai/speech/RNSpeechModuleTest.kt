@@ -273,18 +273,27 @@ class RNSpeechModuleTest : SpeechModuleTest() {
 
   @Test
   fun aRefusedEngineDoesNotReplaceTheOneChosenBeforeIt() {
+    val bothChosen = CountDownLatch(1)
+    module.initialize(object : ReadableMap by ducking {
+      override fun hasKey(name: String): Boolean {
+        bothChosen.await()
+        return ducking.hasKey(name)
+      }
+    })
     val (first, second) = listOf(PackageManager.ENGINE, PackageManager.CLOSED_ENGINE)
       .map { name -> call { setEngine(name, it) } }
     speak("a")
-    while (first.value == null) {
-      waitUntil { TextToSpeech.instances.isNotEmpty() }
-      if (engine.listener == null) engine.report(TextToSpeech.SUCCESS)
-      Thread.sleep(1)
-    }
+    bothChosen.countDown()
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    engine.report(TextToSpeech.SUCCESS)
+    waitUntil { TextToSpeech.instances.size == 2 }
     ready()
+    assertEquals(
+      listOf(PackageManager.CLOSED_ENGINE, PackageManager.ENGINE),
+      TextToSpeech.instances.map { it.engine }
+    )
     assertEquals("resolve null", first.value)
     assertEquals(closedRefusal, second.value)
-    assertEquals(PackageManager.ENGINE, engine.engine)
     playOut()
     assertEquals(listOf("a"), TextToSpeech.heard)
   }
