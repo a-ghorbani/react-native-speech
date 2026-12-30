@@ -538,11 +538,11 @@ describe('OS engine stream: batches and the native input limit', () => {
   });
 
   test('a batch of exactly the limit stays whole; one more is cut', async () => {
-    const at = 'ab '.repeat(1333);
+    const words = 'ab '.repeat(1332);
+    const at = words + 'abc';
     expect(at).toHaveLength(MAX);
     expect((await play([at])).texts).toEqual([at]);
-    const over = at + 'c';
-    expect((await play([over])).texts).toEqual([at, 'c']);
+    expect((await play([at + 'd'])).texts).toEqual([words, 'abcd']);
   });
 
   test('a run of 4,000+ spaces is not sent on its own', async () => {
