@@ -1,5 +1,5 @@
 /**
- * OS engine (#140): `ducking` and `silentMode` reach the native speak call,
+ * OS engine (#140): `ducking`, `silentMode` and `volume` reach the native speak call,
  * from the call's own options first, then from Speech.initialize().
  */
 jest.mock('@dr.pogodin/react-native-fs', () => ({}), {virtual: true});
@@ -62,7 +62,7 @@ beforeEach(async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
-describe('OS engine: ducking and silentMode reach native', () => {
+describe('OS engine: audio options reach native', () => {
   test('Speech.initialize() defaults apply to speak()', async () => {
     await Speech.initialize({
       engine: 'os-native',
@@ -113,6 +113,19 @@ describe('OS engine: ducking and silentMode reach native', () => {
       ducking: true,
       silentMode: 'respect',
     });
+    await stream.cancel();
+  });
+
+  test('a stream passes its volume on every batch', async () => {
+    const stream = Speech.createSpeechStream(undefined, {volume: 0.2});
+    stream.append('Alpha one. Bravo two. ');
+    await tick();
+    expect(mockCalls.map(([text, options]) => [text, options?.volume])).toEqual(
+      [
+        ['Alpha one.', 0.2],
+        ['Bravo two.', 0.2],
+      ],
+    );
     await stream.cancel();
   });
 

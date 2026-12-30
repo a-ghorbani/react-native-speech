@@ -318,6 +318,37 @@ class RNSpeechModuleTest : SpeechModuleTest() {
   }
 
   @Test
+  fun anEngineWhoseListCannotBeReadIsUsedAndShutDown() {
+    TextToSpeech.listed = null
+    val waiting = call { getEngines(it) }
+    waitUntil { TextToSpeech.instances.isNotEmpty() }
+    engine.report(TextToSpeech.SUCCESS)
+    awaitWorker()
+    assertNotNull(waiting.value)
+    module.invalidate()
+    awaitWorker()
+    assertEquals(1, TextToSpeech.instances.size)
+    assertTrue("1 shutdown" in TextToSpeech.calls)
+  }
+
+  @Test
+  fun setEngineGoesByTheLastListWhenANewOneCannotBeRead() {
+    ready()
+    TextToSpeech.listed = null
+    val switched = call { setEngine("other", it) }
+    waitUntil { TextToSpeech.instances.size == 2 }
+    ready()
+    assertEquals("resolve null", switched.value)
+    assertEquals(
+      "reject engine_error: Engine 'x' is not available", call { setEngine("x", it) }.value
+    )
+    val back = call { setEngine("default", it) }
+    waitUntil { TextToSpeech.instances.size == 3 }
+    ready()
+    assertEquals("resolve null", back.value)
+  }
+
+  @Test
   fun setEngineBeforeTheFirstStartFailsAfter27SecondsWhenTheEngineHangs() {
     val switched = call { setEngine(PackageManager.CLOSED_ENGINE, it) }
     waitUntil { TextToSpeech.instances.isNotEmpty() }

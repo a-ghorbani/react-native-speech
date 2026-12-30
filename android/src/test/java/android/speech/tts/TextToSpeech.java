@@ -30,6 +30,10 @@ public class TextToSpeech {
     void onInit(int status);
   }
 
+  public static class Engine {
+    public static final String KEY_PARAM_VOLUME = "volume";
+  }
+
   public static class EngineInfo {
     public String name;
     public String label;
@@ -78,10 +82,12 @@ public class TextToSpeech {
   public static final Map<String, Outcome> outcomes = new ConcurrentHashMap<>();
   /** The speech rate each text was given with. */
   public static final Map<String, Float> rates = new ConcurrentHashMap<>();
+  /** The volume of each speak(), in order, as "text volume". */
+  public static final List<String> volumes = new CopyOnWriteArrayList<>();
   /** What was played, in order: the text, or "text (cut)". */
   public static final List<String> heard = new CopyOnWriteArrayList<>();
   public static volatile boolean loadsVoices;
-  /** The names getEngines() lists. */
+  /** The names getEngines() lists; null: it throws. */
   public static volatile List<String> listed;
 
   public static void reset() {
@@ -90,6 +96,7 @@ public class TextToSpeech {
     hangs.clear();
     outcomes.clear();
     rates.clear();
+    volumes.clear();
     heard.clear();
     loadsVoices = false;
     listed = Arrays.asList("default", "other");
@@ -150,6 +157,7 @@ public class TextToSpeech {
     if (call("speak " + text) == ERROR) return ERROR;
     Item item = new Item(text.toString(), utteranceId);
     rates.put(item.text, rate);
+    volumes.add(text + " " + params.getFloat(Engine.KEY_PARAM_VOLUME));
     synchronized (queueLock) {
       if (queueMode == QUEUE_FLUSH) stopOurs();
       if (item.outcome == Outcome.REFUSED) {
@@ -320,6 +328,7 @@ public class TextToSpeech {
   }
 
   public List<EngineInfo> getEngines() {
+    if (listed == null) throw new IllegalStateException("The system server died");
     return listed.stream().map(EngineInfo::new).collect(Collectors.toList());
   }
 
